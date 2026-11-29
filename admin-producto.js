@@ -144,11 +144,14 @@
   }
 
   function nivelesPreciosDelFormulario() {
-    return [
+    const niveles = [
       { cantidad_minima: 6, precio_unitario: Number(document.getElementById("precio6").value) },
       { cantidad_minima: 12, precio_unitario: Number(document.getElementById("precio12").value) },
       { cantidad_minima: 120, precio_unitario: Number(document.getElementById("precio120").value) }
     ];
+    const precioIndividual = Number(document.getElementById("precio1").value);
+    if (precioIndividual > 0) niveles.unshift({ cantidad_minima: 1, precio_unitario: precioIndividual });
+    return niveles;
   }
 
   async function validarSesion() {
@@ -323,6 +326,7 @@
       establecerValor("categoria", producto.categoria);
       establecerValor("subcategoria", producto.subcategoria);
       establecerValor("descripcion", producto.descripcion);
+      establecerValor("precio1", precios.find(item => Number(item.cantidad_minima) === 1)?.precio_unitario);
       establecerValor("precio6", precios.find(item => Number(item.cantidad_minima) === 6)?.precio_unitario);
       establecerValor("precio12", precios.find(item => Number(item.cantidad_minima) === 12)?.precio_unitario);
       establecerValor("precio120", precios.find(item => Number(item.cantidad_minima) === 120)?.precio_unitario);

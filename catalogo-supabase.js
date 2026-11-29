@@ -67,6 +67,10 @@
     boton.className = "btn-cart-add add-to-cart";
     boton.dataset.id = `supabase-${producto.id}`;
     boton.dataset.name = producto.referencia || producto.nombre || `ID ${producto.id}`;
+    boton.dataset.prices = JSON.stringify(precios.map(precio => ({
+      cantidad_minima: Number(precio.cantidad_minima),
+      precio_unitario: Number(precio.precio_unitario)
+    })));
     boton.textContent = "Agregar al carrito 🛒";
     tarjeta.appendChild(boton);
     return tarjeta;

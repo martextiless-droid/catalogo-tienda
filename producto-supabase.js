@@ -234,6 +234,10 @@
     const botonCarrito = document.getElementById("add-product-to-cart");
     botonCarrito.dataset.id = `supabase-${producto.id}`;
     botonCarrito.dataset.name = nombre;
+    botonCarrito.dataset.prices = JSON.stringify((precios || []).map(precio => ({
+      cantidad_minima: Number(precio.cantidad_minima),
+      precio_unitario: Number(precio.precio_unitario)
+    })));
     botonCarrito.disabled = false;
 
     const mensaje = `Hola, quiero comprar el producto: ${nombre}`;

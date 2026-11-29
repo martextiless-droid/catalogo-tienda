@@ -3,6 +3,43 @@
   const STORAGE_KEY = "martex_cart";
   const WA_NUMBER = "573015547616";
   let cart = loadCart();
+  const legacyPrices = new Map();
+
+  fetch("productos.json").then(response => response.ok ? response.json() : []).then(products => {
+    for (const product of products || []) {
+      const tiers = (product.precios || []).map(price => {
+        const quantity = Number(price.cantidad) || 0;
+        const total = parseCOP(price.valor);
+        const unit = parseCOP(price.Unidad || price.unidad);
+        return { cantidad_minima: quantity, precio_unitario: unit || (quantity ? Math.round(total / quantity) : 0) };
+      }).filter(price => price.cantidad_minima > 0 && price.precio_unitario > 0);
+      legacyPrices.set(String(product.id), tiers);
+    }
+    renderCart();
+  }).catch(() => {});
+
+  function parseCOP(value) {
+    if (typeof value === "number") return Math.round(value);
+    const parsed = Number(String(value || "").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(parsed) ? Math.round(parsed) : 0;
+  }
+  function normalizePrices(prices) {
+    return (Array.isArray(prices) ? prices : []).map(price => ({
+      cantidad_minima: Number(price.cantidad_minima ?? price.cantidad) || 0,
+      precio_unitario: parseCOP(price.precio_unitario ?? price.unidad ?? price.Unidad)
+    })).filter(price => price.cantidad_minima > 0 && price.precio_unitario > 0)
+      .sort((a, b) => a.cantidad_minima - b.cantidad_minima);
+  }
+  function precioDe(item) {
+    const storedPrices = normalizePrices(item.prices);
+    const legacyId = String(item.id || "").replace(/^supabase-/, "");
+    const tiers = storedPrices.length || String(item.id || "").startsWith("supabase-")
+      ? storedPrices
+      : (legacyPrices.get(legacyId) || []);
+    const qty = Number(item.quantity) || 0;
+    return tiers.filter(tier => tier.cantidad_minima <= qty).at(-1) || null;
+  }
+  function money(value) { return `$${Number(value || 0).toLocaleString("es-CO")}`; }
 
   function loadCart() {
     try {
@@ -26,9 +63,10 @@
   }
   function addToCart(item){
     const id=String(item.id), qty=Math.max(1,parseInt(item.quantity,10)||1);
+    const prices = normalizePrices(item.prices);
     const existing=cart.find(x=>String(x.id)===id);
-    if(existing){ existing.quantity+=qty; if(item.image)existing.image=item.image; }
-    else cart.push({id,name:item.name,quantity:qty,image:item.image||""});
+    if(existing){ existing.quantity+=qty; if(item.image)existing.image=item.image; if(prices.length)existing.prices=prices; }
+    else cart.push({id,name:item.name,quantity:qty,image:item.image||"",prices});
     saveCart(); renderCart(); openCart(); animateCartFeedback();
   }
   function changeQty(id,delta){
@@ -40,17 +78,33 @@
   function removeItem(id){ cart=cart.filter(x=>String(x.id)!==String(id)); saveCart(); renderCart(); }
   function totalUnits(){ return cart.reduce((s,x)=>s+(parseInt(x.quantity,10)||0),0); }
   function whatsappMessage(){
-    let text="Hola, quiero hacer el siguiente pedido:\n\n";
-    cart.forEach(item=>{ text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} - ${item.quantity} unidades\n`; });
-    text+=`\nTotal de unidades: ${totalUnits()}\n\n¿Me confirman disponibilidad y precio mayorista?`;
+    let text="Hola, quiero cotizar estos productos:\n\n";
+    let subtotal=0, pendientes=0;
+    cart.forEach(item=>{
+      const tier=precioDe(item);
+      if(tier){
+        const lineTotal=tier.precio_unitario*item.quantity; subtotal+=lineTotal;
+        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} unidades (tarifa desde ${tier.cantidad_minima}) — ${money(tier.precio_unitario)} c/u — ${money(lineTotal)}\n`;
+      } else {
+        pendientes++;
+        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} ${item.quantity===1?"unidad":"unidades"} — precio por confirmar\n`;
+      }
+    });
+    text+=`\nTotal de unidades: ${totalUnits()}\n`;
+    if(subtotal) text+=`Subtotal estimado con tarifas disponibles: ${money(subtotal)}\n`;
+    if(pendientes) text+=`${pendientes} referencia(s) requieren confirmación del precio.\n`;
+    text+="\n¿Me confirman disponibilidad y precio final?";
     return text;
   }
   function renderCart(){
     const container=document.getElementById("cart-items"), count=document.getElementById("cart-count");
-    const total=document.getElementById("cart-total"), wa=document.getElementById("whatsapp-cart-link");
+    const total=document.getElementById("cart-total"), estimate=document.getElementById("cart-estimated-total"), wa=document.getElementById("whatsapp-cart-link");
     const units=totalUnits();
+    const knownTotal=cart.reduce((sum,item)=>{const tier=precioDe(item);return sum+(tier?tier.precio_unitario*item.quantity:0);},0);
+    const hasUnpriced=cart.some(item=>!precioDe(item));
     if(count) count.textContent=units;
     if(total) total.textContent=units;
+    if(estimate) estimate.textContent=knownTotal?`${money(knownTotal)}${hasUnpriced?" + por confirmar":""}`:"Por cotizar";
     if(!container)return;
     if(!cart.length){
       container.innerHTML='<div class="cart-empty">Tu carrito está vacío.<br>Agrega las referencias que te interesan.</div>';
@@ -64,7 +118,7 @@
         <div class="cart-item">
           ${imageMarkup}
           <div><div class="cart-item-name">${escapeHtml(item.name)}</div>
-          <div class="cart-item-sub">Referencia seleccionada</div>
+          <div class="cart-item-sub">${tierSummary(item)}</div>
           <div class="cart-controls">
             <button type="button" data-cart-minus="${escapeAttr(item.id)}">−</button>
             <span class="cart-qty">${item.quantity}</span>
@@ -78,6 +132,12 @@
       if(cart.length){ wa.classList.remove("disabled"); wa.href=`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(whatsappMessage())}`; }
       else { wa.classList.add("disabled"); wa.removeAttribute("href"); }
     }
+  }
+  function tierSummary(item){
+    const tier=precioDe(item);
+    if(!tier) return `${item.quantity===1?"1 unidad":`${item.quantity} unidades (menos de 6)`} · precio por confirmar`;
+    const total=tier.precio_unitario*item.quantity;
+    return `Tarifa desde ${tier.cantidad_minima} unidades · ${money(tier.precio_unitario)} c/u · ${money(total)}`;
   }
   function safeImageUrl(value){
     try {
@@ -108,7 +168,10 @@
       let quantity=1;
       const qtyInput=document.getElementById("product-qty");
       if(add.id==="add-product-to-cart" && qtyInput) quantity=Math.max(1,parseInt(qtyInput.value,10)||1);
-      if(id)addToCart({id,name,quantity,image:getProductImage(add)});
+      let prices=[];
+      try { prices=JSON.parse(add.dataset.prices||"[]"); } catch (_) {}
+      if(!prices.length) prices=legacyPrices.get(id.replace(/^supabase-/,""))||[];
+      if(id)addToCart({id,name,quantity,image:getProductImage(add),prices});
       return;
     }
     if(event.target.closest("#open-cart")){event.preventDefault();openCart();return;}

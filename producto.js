@@ -117,6 +117,12 @@ if (waBtn && typeof fbq === 'function') {
       if (addCartBtn) {
         addCartBtn.dataset.id = String(producto.id);
         addCartBtn.dataset.name = producto.nombre || `Ref ${producto.id}`;
+        addCartBtn.dataset.prices = JSON.stringify((producto.precios || []).map(precio => {
+          const quantity = Number(precio.cantidad) || 0;
+          const total = parseCOP(precio.valor);
+          const unit = parseCOP(precio.Unidad || precio.unidad);
+          return { cantidad_minima: quantity, precio_unitario: unit || (quantity ? Math.round(total / quantity) : 0) };
+        }).filter(precio => precio.cantidad_minima > 0 && precio.precio_unitario > 0));
         addCartBtn.disabled = false;
       }
       window.renderizarDescripcion(
