@@ -241,11 +241,6 @@
     window.MartexCart?.setProductPrices(producto.id, precios || []);
     botonCarrito.disabled = false;
 
-    const compartir = document.getElementById("share-product-link");
-    if (compartir && window.MartexCart) {
-      compartir.href = window.MartexCart.createShareHref(producto.id, "supabase", nombre);
-    }
-
     const mensaje = `Hola, quiero comprar el producto: ${nombre}`;
     const enlaceWhatsApp = document.getElementById("whatsapp-link");
     enlaceWhatsApp.href = `https://wa.me/573015547616?text=${encodeURIComponent(mensaje)}`;

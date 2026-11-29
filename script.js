@@ -12,7 +12,8 @@
         const total = parseCOP(price.valor);
         const unit = parseCOP(price.Unidad || price.unidad);
         return { cantidad_minima: quantity, precio_unitario: unit || (quantity ? Math.round(total / quantity) : 0) };
-      }).filter(price => price.cantidad_minima > 0 && price.precio_unitario > 0);
+      }).filter(price => price.cantidad_minima > 0 && price.precio_unitario > 0)
+        .sort((a, b) => a.cantidad_minima - b.cantidad_minima);
       legacyPrices.set(String(product.id), tiers);
     }
     renderCart();
@@ -37,7 +38,9 @@
       ? storedPrices
       : (legacyPrices.get(legacyId) || []);
     const qty = Number(item.quantity) || 0;
-    return tiers.filter(tier => tier.cantidad_minima <= qty).at(-1) || null;
+    const aplicable = tiers.filter(tier => tier.cantidad_minima <= qty).at(-1);
+    if (aplicable) return { ...aplicable, esEstimado: false };
+    return tiers[0] ? { ...tiers[0], esEstimado: true } : null;
   }
   function money(value) { return `$${Number(value || 0).toLocaleString("es-CO")}`; }
 
@@ -78,14 +81,7 @@
     saveCart();
     renderCart();
   }
-  function crearEnlaceCompartir(id, origen, nombre){
-    const previewUrl=new URL("https://nsuxvytaogbnrlopzfgi.supabase.co/functions/v1/martextiles-share");
-    previewUrl.searchParams.set("id",String(id));
-    if(origen==="supabase")previewUrl.searchParams.set("origen","supabase");
-    const text=`Mira ${nombre || "este producto"} de MarTextiles: ${previewUrl.href}`;
-    return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(text)}`;
-  }
-  window.MartexCart={setProductPrices:actualizarPreciosProducto,createShareHref:crearEnlaceCompartir};
+  window.MartexCart={setProductPrices:actualizarPreciosProducto};
   function changeQty(id,delta){
     const item=cart.find(x=>String(x.id)===String(id)); if(!item)return;
     item.quantity+=delta;
@@ -101,14 +97,15 @@
       const tier=precioDe(item);
       if(tier){
         const lineTotal=tier.precio_unitario*item.quantity; subtotal+=lineTotal;
-        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} unidades (tarifa desde ${tier.cantidad_minima}) — ${money(tier.precio_unitario)} c/u — ${money(lineTotal)}\n`;
+        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} unidades${tier.esEstimado?` (estimado con tarifa desde ${tier.cantidad_minima})`:` (tarifa desde ${tier.cantidad_minima})`} — ${money(tier.precio_unitario)} c/u — ${money(lineTotal)}\n`;
       } else {
         pendientes++;
         text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} ${item.quantity===1?"unidad":"unidades"} — precio por confirmar\n`;
       }
     });
     text+=`\nTotal de unidades: ${totalUnits()}\n`;
-    if(subtotal) text+=`Subtotal estimado con tarifas disponibles: ${money(subtotal)}\n`;
+    if(subtotal) text+=`Subtotal estimado: ${money(subtotal)}\n`;
+    if(cart.some(item=>precioDe(item)?.esEstimado)) text+="Las cantidades bajo el mínimo se estiman con la tarifa inicial; confirmar el valor final.\n";
     if(pendientes) text+=`${pendientes} referencia(s) requieren confirmación del precio.\n`;
     text+="\n¿Me confirman disponibilidad y precio final?";
     return text;
@@ -119,9 +116,12 @@
     const units=totalUnits();
     const knownTotal=cart.reduce((sum,item)=>{const tier=precioDe(item);return sum+(tier?tier.precio_unitario*item.quantity:0);},0);
     const hasUnpriced=cart.some(item=>!precioDe(item));
+    const hasEstimated=cart.some(item=>precioDe(item)?.esEstimado);
     if(count) count.textContent=units;
     if(total) total.textContent=units;
     if(estimate) estimate.textContent=knownTotal?`${money(knownTotal)}${hasUnpriced?" + por confirmar":""}`:"Por cotizar";
+    const estimateNote=document.getElementById("cart-estimate-note");
+    if(estimateNote) estimateNote.textContent=hasEstimated?"Cantidades bajo el mínimo: estimado con la tarifa inicial; valor final por confirmar.":hasUnpriced?"Hay referencias sin precio cargado; se confirma por WhatsApp.":"";
     if(!container)return;
     if(!cart.length){
       container.innerHTML='<div class="cart-empty">Tu carrito está vacío.<br>Agrega las referencias que te interesan.</div>';
@@ -152,9 +152,9 @@
   }
   function tierSummary(item){
     const tier=precioDe(item);
-    if(!tier) return `${item.quantity===1?"1 unidad":`${item.quantity} unidades (menos de 6)`} · precio por confirmar`;
+    if(!tier) return `${item.quantity===1?"1 unidad":`${item.quantity} unidades`} · precio por confirmar`;
     const total=tier.precio_unitario*item.quantity;
-    return `Tarifa desde ${tier.cantidad_minima} unidades · ${money(tier.precio_unitario)} c/u · ${money(total)}`;
+    return `${item.quantity} × ${money(tier.precio_unitario)} c/u · ${money(total)}${tier.esEstimado?` estimado (tarifa desde ${tier.cantidad_minima})`:` (tarifa desde ${tier.cantidad_minima})`}`;
   }
   function safeImageUrl(value){
     try {
@@ -164,8 +164,8 @@
   }
   function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));}
   function escapeAttr(v){return escapeHtml(v);}
-  function openCart(){document.getElementById("cart-panel")?.classList.add("open");document.getElementById("cart-overlay")?.classList.add("open");}
-  function closeCart(){document.getElementById("cart-panel")?.classList.remove("open");document.getElementById("cart-overlay")?.classList.remove("open");}
+  function openCart(){document.getElementById("cart-panel")?.classList.add("open");document.getElementById("cart-overlay")?.classList.add("open");document.body.classList.add("cart-open");}
+  function closeCart(){document.getElementById("cart-panel")?.classList.remove("open");document.getElementById("cart-overlay")?.classList.remove("open");document.body.classList.remove("cart-open");}
   function replayAnimation(element, className){
     if(!element)return;
     element.classList.remove(className);
@@ -223,20 +223,6 @@ function catalogCards() {
 
 function enhanceProductCards() {
   for (const card of catalogCards()) {
-    const addButton=card.querySelector(".add-to-cart");
-    if(addButton && !card.querySelector(".product-share-link")){
-      const rawId=String(addButton.dataset.id||"");
-      const isSupabase=rawId.startsWith("supabase-");
-      const id=isSupabase?rawId.slice("supabase-".length):rawId;
-      const name=addButton.dataset.name||card.querySelector("h3")?.textContent.trim()||`Ref ${id}`;
-      const share=document.createElement("a");
-      share.className="product-share-link";
-      share.href=crearEnlaceCompartir(id,isSupabase?"supabase":"json",name);
-      share.target="_blank";
-      share.rel="noopener noreferrer";
-      share.textContent="Compartir por WhatsApp";
-      card.appendChild(share);
-    }
     const price = card.querySelector("p");
     const priceMatch = price?.textContent.match(/mayorista\s+desde\s+(.+?)(?:\s*\((\d+)\s*u\))?\s*$/i);
     if (price && priceMatch && price.dataset.priceEnhanced !== "true") {

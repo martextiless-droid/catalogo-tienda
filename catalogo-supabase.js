@@ -74,13 +74,6 @@
     window.MartexCart?.setProductPrices(producto.id, precios);
     boton.textContent = "Agregar al carrito 🛒";
     tarjeta.appendChild(boton);
-    const compartir = document.createElement("a");
-    compartir.className = "product-share-link";
-    compartir.href = window.MartexCart?.createShareHref(producto.id, "supabase", boton.dataset.name) || "#";
-    compartir.target = "_blank";
-    compartir.rel = "noopener noreferrer";
-    compartir.textContent = "Compartir por WhatsApp";
-    tarjeta.appendChild(compartir);
     return tarjeta;
   }
 

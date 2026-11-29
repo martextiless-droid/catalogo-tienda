@@ -125,10 +125,6 @@ if (waBtn && typeof fbq === 'function') {
         }).filter(precio => precio.cantidad_minima > 0 && precio.precio_unitario > 0));
         addCartBtn.disabled = false;
       }
-      const shareLink = document.getElementById("share-product-link");
-      if (shareLink && window.MartexCart) {
-        shareLink.href = window.MartexCart.createShareHref(producto.id, "json", producto.nombre || `Ref ${producto.id}`);
-      }
       window.renderizarDescripcion(
         document.getElementById("product-description"),
         producto.descripcion || ""

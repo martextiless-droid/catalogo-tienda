@@ -29,4 +29,6 @@
 .store-chat :focus-visible{outline:3px solid #10b981;outline-offset:2px}
 .store-chat .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:520px){.store-chat{right:12px;bottom:14px}.store-chat-panel{right:-2px;bottom:62px;width:min(390px,calc(100vw - 24px));height:min(590px,calc(100dvh - 92px));border-radius:16px}.store-chat-toggle{min-height:50px;padding:0 15px}}
+.cart-open .store-chat{right:440px}
+@media(max-width:700px){.cart-open .store-chat{display:none}}
 @media(prefers-reduced-motion:reduce){.store-chat *{scroll-behavior:auto}}
