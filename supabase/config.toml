@@ -5,3 +5,6 @@ verify_jwt = false
 
 [functions.martextiles-whatsapp]
 verify_jwt = false
+
+[functions.martextiles-share]
+verify_jwt = false

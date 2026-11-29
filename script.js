@@ -69,6 +69,23 @@
     else cart.push({id,name:item.name,quantity:qty,image:item.image||"",prices});
     saveCart(); renderCart(); openCart(); animateCartFeedback();
   }
+  function actualizarPreciosProducto(id, prices){
+    const normalized=normalizePrices(prices);
+    if(!normalized.length)return;
+    const item=cart.find(row=>String(row.id)===`supabase-${id}`);
+    if(!item)return;
+    item.prices=normalized;
+    saveCart();
+    renderCart();
+  }
+  function crearEnlaceCompartir(id, origen, nombre){
+    const previewUrl=new URL("https://nsuxvytaogbnrlopzfgi.supabase.co/functions/v1/martextiles-share");
+    previewUrl.searchParams.set("id",String(id));
+    if(origen==="supabase")previewUrl.searchParams.set("origen","supabase");
+    const text=`Mira ${nombre || "este producto"} de MarTextiles: ${previewUrl.href}`;
+    return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(text)}`;
+  }
+  window.MartexCart={setProductPrices:actualizarPreciosProducto,createShareHref:crearEnlaceCompartir};
   function changeQty(id,delta){
     const item=cart.find(x=>String(x.id)===String(id)); if(!item)return;
     item.quantity+=delta;
@@ -206,6 +223,20 @@ function catalogCards() {
 
 function enhanceProductCards() {
   for (const card of catalogCards()) {
+    const addButton=card.querySelector(".add-to-cart");
+    if(addButton && !card.querySelector(".product-share-link")){
+      const rawId=String(addButton.dataset.id||"");
+      const isSupabase=rawId.startsWith("supabase-");
+      const id=isSupabase?rawId.slice("supabase-".length):rawId;
+      const name=addButton.dataset.name||card.querySelector("h3")?.textContent.trim()||`Ref ${id}`;
+      const share=document.createElement("a");
+      share.className="product-share-link";
+      share.href=crearEnlaceCompartir(id,isSupabase?"supabase":"json",name);
+      share.target="_blank";
+      share.rel="noopener noreferrer";
+      share.textContent="Compartir por WhatsApp";
+      card.appendChild(share);
+    }
     const price = card.querySelector("p");
     const priceMatch = price?.textContent.match(/mayorista\s+desde\s+(.+?)(?:\s*\((\d+)\s*u\))?\s*$/i);
     if (price && priceMatch && price.dataset.priceEnhanced !== "true") {
