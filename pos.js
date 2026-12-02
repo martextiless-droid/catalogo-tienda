@@ -1,12 +1,12 @@
 (() => {
   const SUPABASE_URL = "https://nsuxvytaogbnrlopzfgi.supabase.co";
   const SUPABASE_KEY = "sb_publishable_A61mORZLeNZ4hd4x4INGjQ_XS0U1Xap";
-  const ADMIN_USER_ID = "c1fd6ad7-15be-42a6-b239-0564bb34cba5";
+  let invitePending=location.hash.includes("type=invite");
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   const $ = id => document.getElementById(id);
   const money = value => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Number(value) || 0);
   const safeText = value => String(value ?? "");
-  const state = { products: [], prices: new Map(), classPrices: new Map(), config: new Map(), stock: new Map(), variants: new Map(), variantStock: new Map(), inventoryEntries: [], entryHistoryError: null, customers: [], categories: [], quotes: [], activeQuoteId: null, cart: new Map(), sales: [], exchanges: [], report: null, expenses: [], expensesError: null, editingExpenseId: null, selectedReturn: null, selectedExchange: null, selectedCancelSale: null, selectedCodSale: null, cashExpected: 0, customerCredit: 0, customerLookupRequest: 0, customerSearchRequest: 0, matchedCustomerIdentity: null };
+  const state = { user: null, role: null, posUsers: [], products: [], prices: new Map(), classPrices: new Map(), config: new Map(), stock: new Map(), variants: new Map(), variantStock: new Map(), inventoryEntries: [], entryHistoryError: null, customers: [], categories: [], quotes: [], activeQuoteId: null, cart: new Map(), sales: [], exchanges: [], report: null, expenses: [], expensesError: null, editingExpenseId: null, selectedReturn: null, selectedExchange: null, selectedCancelSale: null, selectedCodSale: null, cashExpected: 0, customerCredit: 0, customerLookupRequest: 0, customerSearchRequest: 0, matchedCustomerIdentity: null };
   let customerNameSearchTimer = null;
 
   function status(message, error = false) {
@@ -15,23 +15,39 @@
     box.dataset.error = error ? "true" : "false";
   }
   function showView(signedIn) {
+    $("invite-view").hidden=signedIn?invitePending:true;
     $("login-view").hidden = signedIn;
     $("app-view").hidden = !signedIn;
     $("logout").hidden = !signedIn;
-    $("user-label").textContent = signedIn ? "Sesión de administrador" : "";
+    $("user-label").textContent = signedIn ? `${state.user?.email || "Sesión activa"} · ${state.role === "admin" ? "Administrador" : "Vendedor"}` : "";
+  }
+  function applyRolePermissions(){
+    const isAdmin=state.role==="admin";
+    document.querySelectorAll("[data-admin-only]").forEach(element=>{element.hidden=!isAdmin;});
+    $("register-advance").hidden=!isAdmin;
+    if(!isAdmin)$("customer-account-history").hidden=true;
   }
   async function authorizeSession(session) {
-    if (!session?.user) { showView(false); return; }
-    if (session.user.id !== ADMIN_USER_ID) {
+    if (!session?.user) { state.user=null;state.role=null;applyRolePermissions();showView(false); return; }
+    const {data:role,error}=await db.rpc("pos_rol_actual");
+    if (error || !["admin","vendedor"].includes(role)) {
       await db.auth.signOut(); showView(false);
-      status("Esta cuenta no está habilitada para usar el punto de venta.", true); return;
+      status("Esta cuenta no está habilitada para usar el punto de venta. Pide al administrador que la active.", true); return;
     }
+    state.user=session.user; state.role=role;
+    applyRolePermissions();
+    if(invitePending){$("invite-view").hidden=false;$("app-view").hidden=true;$("logout").hidden=true;return;}
     showView(true);
     await refreshAll();
-    await refreshCash();
+    if(state.role==="admin") await refreshCash();
     $("product-search").focus();
   }
+  async function posUsersRequest(body){const {data,error}=await db.functions.invoke("pos-usuarios",{body});if(error)throw new Error(error.message||"No se pudo completar la operación.");if(data?.error)throw new Error(data.error);return data;}
+  async function loadPosUsers(){const list=$("pos-users-list");list.replaceChildren();const loading=document.createElement("p");loading.className="empty";loading.textContent="Cargando usuarios…";list.append(loading);try{const result=await posUsersRequest({action:"listar"});state.posUsers=result.users||[];renderPosUsers();}catch(error){list.replaceChildren();const message=document.createElement("p");message.className="empty";message.textContent=`No se pudieron cargar los usuarios: ${error.message}`;list.append(message);}}
+  function renderPosUsers(){const list=$("pos-users-list");list.replaceChildren();if(!state.posUsers.length){const empty=document.createElement("p");empty.className="empty";empty.textContent="No hay usuarios registrados.";list.append(empty);return;}for(const user of state.posUsers){const card=document.createElement("article");card.className="sale-card";const row=document.createElement("div");row.className="sale-summary";const identity=document.createElement("strong");identity.textContent=user.nombre||user.email||"Usuario";const detail=document.createElement("span");detail.textContent=`${user.email||"Sin correo"} · ${user.rol==="admin"?"Administrador":"Vendedor"} · ${user.activo?"Activo":"Inactivo"}`;row.append(identity,detail);card.append(row);const controls=document.createElement("div");controls.className="button-row";const role=document.createElement("select");role.setAttribute("aria-label",`Rol de ${user.nombre||user.email}`);role.innerHTML='<option value="vendedor">Vendedor</option><option value="admin">Administrador</option>';role.value=user.rol;role.disabled=user.user_id===state.user?.id||!user.activo;role.dataset.userRole=user.user_id;const toggle=document.createElement("button");toggle.type="button";toggle.className="btn btn-secondary btn-small";toggle.dataset.userActive=user.user_id;toggle.textContent=user.activo?"Desactivar":"Reactivar";toggle.disabled=user.user_id===state.user?.id;controls.append(role,toggle);card.append(controls);list.append(card);}}
+  async function updatePosUser(userId,changes){try{await posUsersRequest({action:"actualizar",user_id:userId,...changes});await loadPosUsers();status("Permisos del usuario actualizados.");}catch(error){status(`No se pudo actualizar el usuario: ${error.message}`,true);}}
   async function loadInventoryMovements(){
+    if(state.role!=="admin")return db.rpc("pos_stock_disponible");
     const rows=[];
     for(let from=0;;from+=1000){
       const page=await db.from("pos_movimientos_inventario").select("id,producto_id,variante_id,cantidad").order("id",{ascending:true}).range(from,from+999);
@@ -48,10 +64,10 @@
       db.from("productos").select("id,referencia,nombre,categoria,imagen_url,imagenes_url,eliminado").eq("eliminado", false).order("referencia"),
       db.from("precios").select("producto_id,cantidad_minima,precio_unitario").order("cantidad_minima"),
       db.from("pos_producto_precios_clase").select("producto_id,nivel,precio_unitario"),
-      db.from("pos_producto_config").select("producto_id,codigo_barras,costo_unitario"),
+      state.role==="admin"?db.from("pos_producto_config").select("producto_id,codigo_barras,costo_unitario"):db.rpc("pos_codigos_barras"),
       loadInventoryMovements(),
       db.from("pos_producto_variantes").select("id,producto_id,color,talla,activo").eq("activo", true),
-      db.from("pos_movimientos_inventario").select("id,producto_id,variante_id,tipo,cantidad,nota,creado_en").order("creado_en", { ascending: false }).limit(1000),
+      state.role==="admin"?db.from("pos_movimientos_inventario").select("id,producto_id,variante_id,tipo,cantidad,nota,creado_en").order("creado_en", { ascending: false }).limit(1000):Promise.resolve({data:[],error:null}),
       db.from("pos_clientes").select("id,nombre,documento,telefono,ciudad,barrio,direccion,nivel_precio,actualizado_en").eq("activo", true).order("actualizado_en", { ascending: false }).limit(1000)
     ]);
     const customerResult=customerResultInitial.error?await db.from("pos_clientes").select("id,nombre,documento,telefono,ciudad,barrio,direccion,nivel_precio,actualizado_en").order("actualizado_en",{ascending:false}).limit(1000):customerResultInitial;
@@ -75,7 +91,8 @@
     for (const item of configResult.data || []) state.config.set(item.producto_id, item);
     for (const variant of variantResult.data || []) { const list=state.variants.get(variant.producto_id)||[];list.push(variant);state.variants.set(variant.producto_id,list); }
     for (const move of movementResult.data || []) { state.stock.set(move.producto_id, (state.stock.get(move.producto_id) || 0) + Number(move.cantidad)); if(move.variante_id)state.variantStock.set(move.variante_id,(state.variantStock.get(move.variante_id)||0)+Number(move.cantidad)); }
-    fillProductSelects(); renderProducts(); renderCart(); renderStock(); renderStockEntryHistory(); renderCustomerEditor(); status("");
+    if(state.role==="admin"){fillProductSelects();renderStock();renderStockEntryHistory();renderCustomerEditor();}
+    renderProducts(); renderCart(); status("");
   }
   async function refreshCash(){
     const {data,error}=await db.rpc("pos_estado_caja");
@@ -406,7 +423,7 @@
     const lines=[...state.cart.values()].map(item=>({reference:item.product.referencia,name:item.product.nombre,variant:item.variant?{color:item.variant.color,talla:item.variant.talla}:null,quantity:item.quantity,price:item.unitPrice}));
     showReceipt(data.numero,lines,totals()+shippingFee,payments,{client,level,delivery,shipping:{valor:shippingFee,medio:shippingMethod,banco:delivery.envio_banco,referencia:delivery.envio_referencia},creditApplied:Number(data.saldo_aplicado)||0,creditRemaining:Number(data.saldo_favor_restante)||0,change:Math.max(0,[...document.querySelectorAll(".payment-row")].filter(row=>row.querySelector(".payment-kind").value==="efectivo").reduce((sum,row)=>sum+(Number(row.querySelector(".cash-received").value)||0),0)-payments.filter(payment=>payment.medio==="efectivo").reduce((sum,payment)=>sum+payment.valor,0))});
     state.cart.clear();state.activeQuoteId=null;$("save-quote").textContent="Guardar cotización nueva";$("update-quote").hidden=true;$("active-quote-label").hidden=true;$("payment-rows").replaceChildren();addPaymentRow();state.customerLookupRequest++;state.matchedCustomerIdentity=null;$("customer-name").value="";$("customer-document").value="";$("customer-phone").value="";$("customer-city").value="";$("customer-neighborhood").value="";$("customer-address").value="";$("customer-price-level").value="";$("customer-match").textContent="";state.customerCredit=0;$("customer-credit").textContent=`Saldo a favor disponible: ${money(0)}`;$("delivery-type").value="recoge_cliente";$("carrier-name").value="";$("carrier-other").value="";$("tracking-number").value="";$("shipping-fee").value="";$("shipping-method").value="efectivo";$("shipping-bank").value="";$("shipping-reference").value="";toggleDeliveryFields();$("sale-note").value="";
-    await refreshAll();await refreshCash();status((legacySave?`Venta ${data.numero} guardada e inventario actualizado. La extensión para guardar ficha del cliente y entrega aún no está instalada.`:`Venta ${data.numero} guardada. El inventario se actualizó.`)+quoteWarning);
+    await refreshAll();if(state.role==="admin")await refreshCash();status((legacySave?`Venta ${data.numero} guardada e inventario actualizado. La extensión para guardar ficha del cliente y entrega aún no está instalada.`:`Venta ${data.numero} guardada. El inventario se actualizó.`)+quoteWarning);
     $("receipt-dialog").showModal();
   }
   function showReceipt(number,lines,total,payments,context={}){
@@ -674,8 +691,13 @@
 
   document.querySelectorAll("[data-password-toggle]").forEach(button=>button.addEventListener("click",()=>{const input=document.getElementById(button.dataset.passwordToggle);const visible=input.type==="password";input.type=visible?"text":"password";button.textContent=visible?"Ocultar":"Mostrar";button.setAttribute("aria-pressed",String(visible));input.focus();}));
   $("login-form").addEventListener("submit",async event=>{event.preventDefault();if(location.protocol==="file:"){status("No se puede iniciar sesión desde file://. En VS Code, abre pos.html con Live Server y entra por http://127.0.0.1:5500/pos.html.",true);return;}status("Validando acceso…");const {data,error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});if(error){status(`No se pudo iniciar sesión: ${error.message}`,true);return;}await authorizeSession(data.session);});
+  $("invite-password-form").addEventListener("submit",async event=>{event.preventDefault();const password=$("invite-password").value,confirm=$("invite-password-confirm").value;if(password.length<8){status("La contraseña debe tener al menos 8 caracteres.",true);return;}if(password!==confirm){status("Las contraseñas no coinciden.",true);return;}const button=$("save-invite-password");button.disabled=true;const {error}=await db.auth.updateUser({password});button.disabled=false;if(error){status(`No se pudo guardar la contraseña: ${error.message}`,true);return;}invitePending=false;history.replaceState(null,"",location.pathname+location.search);$("invite-password-form").reset();await authorizeSession((await db.auth.getSession()).data.session);status("Contraseña creada. Ya puedes trabajar en el POS.");});
   $("logout").addEventListener("click",async()=>{await db.auth.signOut();state.cart.clear();showView(false);status("");});
-  document.querySelectorAll(".tab").forEach(tab=>tab.addEventListener("click",async()=>{document.querySelectorAll(".tab").forEach(item=>item.classList.toggle("active",item===tab));document.querySelectorAll(".panel").forEach(panel=>panel.classList.toggle("active-panel",panel.id===tab.dataset.panel));if(tab.dataset.panel==="history-panel")await loadHistory();if(tab.dataset.panel==="stock-panel")renderStock();if(tab.dataset.panel==="cash-panel")await refreshCash();if(tab.dataset.panel==="quotes-panel")await refreshQuotes();}));
+  document.querySelectorAll(".tab").forEach(tab=>tab.addEventListener("click",async()=>{if(tab.hasAttribute("data-admin-only")&&state.role!=="admin")return;document.querySelectorAll(".tab").forEach(item=>item.classList.toggle("active",item===tab));document.querySelectorAll(".panel").forEach(panel=>panel.classList.toggle("active-panel",panel.id===tab.dataset.panel));if(tab.dataset.panel==="history-panel")await loadHistory();if(tab.dataset.panel==="stock-panel")renderStock();if(tab.dataset.panel==="cash-panel")await refreshCash();if(tab.dataset.panel==="quotes-panel")await refreshQuotes();if(tab.dataset.panel==="users-panel")await loadPosUsers();}));
+  $("refresh-pos-users").addEventListener("click",loadPosUsers);
+  $("create-pos-user-form").addEventListener("submit",async event=>{event.preventDefault();const button=$("create-pos-user");button.disabled=true;try{await posUsersRequest({action:"crear",nombre:$("pos-user-name").value.trim(),email:$("pos-user-email").value.trim(),rol:$("pos-user-role").value});$("create-pos-user-form").reset();await loadPosUsers();status("Invitación enviada. La persona podrá crear su contraseña desde el correo.");}catch(error){status(`No se pudo invitar al usuario: ${error.message}`,true);}finally{button.disabled=false;}});
+  $("pos-users-list").addEventListener("change",event=>{const select=event.target.closest("[data-user-role]");if(select)updatePosUser(select.dataset.userRole,{rol:select.value});});
+  $("pos-users-list").addEventListener("click",event=>{const button=event.target.closest("[data-user-active]");if(!button)return;const user=state.posUsers.find(item=>item.user_id===button.dataset.userActive);if(user)updatePosUser(user.user_id,{activo:!user.activo});});
   $("product-search").addEventListener("input",renderProducts);
   $("customer-price-level").addEventListener("change",()=>{for(const item of state.cart.values())if(!item.manualPrice)item.unitPrice=priceFor(item.product,item.quantity);renderCart();});
   $("customer-document").addEventListener("blur",lookupCustomer);
