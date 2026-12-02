@@ -15,10 +15,11 @@
     box.dataset.error = error ? "true" : "false";
   }
   function showView(signedIn) {
-    $("invite-view").hidden=signedIn?invitePending:true;
+    const activatingInvite=Boolean(signedIn&&invitePending);
+    $("invite-view").hidden=!activatingInvite;
     $("login-view").hidden = signedIn;
-    $("app-view").hidden = !signedIn;
-    $("logout").hidden = !signedIn;
+    $("app-view").hidden = !signedIn||activatingInvite;
+    $("logout").hidden = !signedIn||activatingInvite;
     $("user-label").textContent = signedIn ? `${state.user?.email || "Sesión activa"} · ${state.role === "admin" ? "Administrador" : "Vendedor"}` : "";
   }
   function applyRolePermissions(){
@@ -36,8 +37,8 @@
     }
     state.user=session.user; state.role=role;
     applyRolePermissions();
-    if(invitePending){$("invite-view").hidden=false;$("app-view").hidden=true;$("logout").hidden=true;return;}
     showView(true);
+    if(invitePending){status("");return;}
     await refreshAll();
     if(state.role==="admin") await refreshCash();
     $("product-search").focus();
