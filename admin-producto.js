@@ -391,6 +391,12 @@
 
   async function guardarPrecios(productoId, niveles) {
     const existentes = await cargarPrecios(productoId);
+    const precioIndividualExistente = existentes.find(item => Number(item.cantidad_minima) === 1);
+    const precioIndividual = niveles.find(item => item.cantidad_minima === 1);
+    if (!precioIndividual && precioIndividualExistente) {
+      const { error } = await supabaseClient.from("precios").delete().eq("id", precioIndividualExistente.id);
+      if (error) throw error;
+    }
     for (const nivel of niveles) {
       const existente = existentes.find(item => Number(item.cantidad_minima) === nivel.cantidad_minima);
       const consulta = existente
