@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 620" fill="none">
+  <defs>
+    <linearGradient id="pared" x1="0" y1="0" x2="1600" y2="620" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7E8D5"/>
+      <stop offset=".55" stop-color="#EAD2B9"/>
+      <stop offset="1" stop-color="#C99D77"/>
+    </linearGradient>
+    <linearGradient id="luz" x1="1200" y1="40" x2="1520" y2="430" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF9EA" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#F5D8B2" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sabana" x1="680" y1="350" x2="1380" y2="630" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFDF7"/>
+      <stop offset=".52" stop-color="#F4EDE3"/>
+      <stop offset="1" stop-color="#DCC6B1"/>
+    </linearGradient>
+    <linearGradient id="cabecero" x1="220" y1="240" x2="1320" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#916C54"/>
+      <stop offset=".5" stop-color="#B08B70"/>
+      <stop offset="1" stop-color="#785844"/>
+    </linearGradient>
+    <filter id="sombra" x="-20%" y="-30%" width="140%" height="170%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+  </defs>
+  <path fill="url(#pared)" d="M0 0h1600v620H0z"/>
+  <path fill="url(#luz)" d="M1030 0h570v480h-570z"/>
+  <path fill="#F9F1E7" fill-opacity=".62" d="M1160 42h310v240h-310z"/>
+  <path stroke="#C69D7D" stroke-width="13" d="M1315 42v240m-155-120h310"/>
+  <path fill="#DDBA96" fill-opacity=".48" d="M1125 282c54-108 104-140 190-240h-155c-76 79-104 151-130 240h95Zm350 0c-38-108-94-169-179-240h-95c96 100 144 164 176 240h98Z"/>
+  <path fill="#A98265" fill-opacity=".2" d="M0 405c254-68 462-88 746-54 269 32 520 25 854-46v315H0V405Z"/>
+  <ellipse cx="825" cy="540" rx="690" ry="72" fill="#614936" fill-opacity=".25" filter="url(#sombra)"/>
+  <path fill="url(#cabecero)" d="M186 264c0-61 49-110 110-110h1012c60 0 110 49 110 110v179H186V264Z"/>
+  <path fill="#F7EEE3" d="M242 238c0-31 25-56 56-56h379c31 0 56 25 56 56v80H242v-80Zm623 0c0-31 25-56 56-56h319c31 0 56 25 56 56v80H865v-80Z"/>
+  <path fill="#E5D4C2" d="M258 290c101-21 233-19 419 5v75H258v-80Zm623 4c125-25 268-22 399 4v72H881v-76Z"/>
+  <path fill="#FDFBF6" d="M130 344c0-21 17-38 38-38h1264c21 0 38 17 38 38v155H130V344Z"/>
+  <path fill="url(#sabana)" d="M163 350c230-29 426-24 634 9 215 35 429 25 639-14v163H163V350Z"/>
+  <path stroke="#D9C7B5" stroke-width="7" stroke-linecap="round" d="M248 399c106-20 209-19 309 2m151 17c139 23 275 25 407 5m-705 60c108 14 187 13 278-3m285 7c101 13 201 9 301-12"/>
+  <path fill="#B79072" d="M143 491h1298v37H143z"/>
+  <path fill="#9F795E" d="M191 528h68v92h-68zm1132 0h68v92h-68z"/>
+  <path fill="#B68E6F" d="M0 564h1600v56H0z"/>
+  <path fill="#E9D2B9" d="M20 0h105v380H20z" fill-opacity=".65"/>
+  <path fill="#F8F1E8" d="M0 0h25v400H0zm117 0h24v400h-24z" fill-opacity=".8"/>
+  <path fill="#D6AF8D" d="M92 370c0-37 30-67 67-67h28v110H92v-43Z"/>
+  <path fill="#F5E4D1" d="M105 397h68v43h-68z"/>
+  <path fill="#9B7052" d="M126 440h25v86h-25z"/>
+  <path fill="#775B45" d="M89 526h100v15H89z"/>
+  <circle cx="141" cy="286" r="9" fill="#E7B879"/>
+  <path fill="#F1D4A8" fill-opacity=".3" d="M1540 0h60v620h-60z"/>
+</svg>

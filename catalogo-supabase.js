@@ -156,7 +156,73 @@
     aplicarFiltroActual();
   }
 
+  async function cargarBannerMasVendido() {
+    const banner = document.getElementById("best-seller-banner");
+    if (!banner) return;
+    const { data, error } = await cliente.rpc("catalogo_productos_mas_vendidos");
+    if (error) throw error;
+    const lideres = new Map((data || []).map(item => [item.periodo, item]));
+    if (!lideres.size) { banner.hidden = true; return; }
+
+    const labels = { semana: "La más vendida de la semana", mes: "La más vendida del mes", anio: "La más vendida del año" };
+    const buttons = [...banner.querySelectorAll("[data-best-seller-period]")];
+    const title = document.getElementById("best-seller-title");
+    const description = document.getElementById("best-seller-description");
+    const units = document.getElementById("best-seller-units");
+    const reference = document.getElementById("best-seller-reference");
+    const productLink = document.getElementById("best-seller-product");
+    const image = document.getElementById("best-seller-image");
+    const placeholder = document.getElementById("best-seller-image-placeholder");
+    const availablePeriods = buttons.map(button => button.dataset.bestSellerPeriod).filter(period => lideres.has(period));
+    let activePeriod = availablePeriods.includes(banner.dataset.period) ? banner.dataset.period : (availablePeriods.includes("semana") ? "semana" : availablePeriods[0]);
+
+    const selectPeriod = period => {
+      const leader = lideres.get(period);
+      if (!leader) return;
+      activePeriod = period;
+      banner.dataset.period = period;
+      buttons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.bestSellerPeriod === period)));
+      title.textContent = labels[period];
+      const identifier = leader.referencia ? `Ref ${leader.referencia}` : (leader.nombre || "Producto destacado");
+      description.textContent = leader.nombre && leader.referencia ? `${leader.nombre} · ${identifier}` : identifier;
+      units.textContent = `${Number(leader.unidades).toLocaleString("es-CO")} unidades netas vendidas en este periodo`;
+      reference.textContent = identifier;
+      productLink.href = `producto.html?id=${encodeURIComponent(leader.producto_id)}&origen=supabase`;
+      const photo = leader.imagen_url || leader.imagenes_url?.[0] || "";
+      image.hidden = !photo;
+      placeholder.hidden = Boolean(photo);
+      if (photo) {
+        image.alt = identifier;
+        image.onerror = () => { image.hidden = true; placeholder.hidden = false; };
+        image.src = photo;
+      } else {
+        image.removeAttribute("src");
+      }
+    };
+
+    buttons.forEach(button => {
+      button.disabled = !lideres.has(button.dataset.bestSellerPeriod);
+      button.onclick = () => selectPeriod(button.dataset.bestSellerPeriod);
+    });
+    banner.hidden = false;
+    selectPeriod(activePeriod);
+
+    if (banner._bestSellerRotationTimer) window.clearInterval(banner._bestSellerRotationTimer);
+    if (availablePeriods.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      banner._bestSellerRotationTimer = window.setInterval(() => {
+        const current = availablePeriods.indexOf(activePeriod);
+        selectPeriod(availablePeriods[(current + 1) % availablePeriods.length]);
+      }, 8000);
+    }
+  }
+
   Promise.all([cargarCategoriasCatalogo(),cargarProductosPublicados()]).catch(error => {
     console.error("No se pudieron cargar los productos publicados desde Supabase:", error);
   });
+  cargarBannerMasVendido().catch(error => {
+    console.warn("No se pudo cargar el ranking de ventas para el banner:", error.message);
+  });
+  window.setInterval(() => cargarBannerMasVendido().catch(error => {
+    console.warn("No se pudo actualizar el ranking del banner:", error.message);
+  }), 15 * 60 * 1000);
 })();
