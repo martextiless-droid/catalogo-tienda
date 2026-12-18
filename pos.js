@@ -440,48 +440,79 @@
   }
   function showReceipt(number,lines,total,payments,context={}){
     const box=$("receipt");box.replaceChildren();
+    const top=document.createElement("div");top.className="receipt-top";
     const business=document.createElement("header");business.className="receipt-business";
-    const logo=document.createElement("img");logo.className="receipt-business-logo";logo.src="img/favicon.png";logo.alt="Logo MarTextiles";business.append(logo);
+    const logo=document.createElement("img");logo.className="receipt-business-logo";logo.src="img/favicon.png";logo.alt="Logo MarTextiles";
+    const businessInfo=document.createElement("div");businessInfo.className="receipt-business-info";
     const h=document.createElement("h2");h.className="receipt-logo";h.textContent="MarTextiles";
-    business.append(h);
-    const address=document.createElement("p");address.textContent="Carrera 51 #51-17 · Parque Berrío · Edificio Henrry 501";business.append(address);
-    const phone=document.createElement("p");phone.textContent="Teléfono: 301 554 7616";business.append(phone);
-    const socials=document.createElement("p");socials.className="receipt-socials";socials.textContent="Instagram: Martextiles · TikTok: Martextiles · Facebook: Martextiles";business.append(socials);box.append(business);
-    const p=document.createElement("p");p.textContent="COMPROBANTE INTERNO DE VENTA";
-    const num=document.createElement("p");num.textContent=number;box.append(p,num);
-    if(context.level){const level=document.createElement("strong");level.className=context.level==="F"?"receipt-unit-sale":"receipt-price-level";level.textContent=context.level==="F"?"VENTA POR UNIDAD · CATEGORÍA F":`Categoría de precio: ${context.level}`;box.append(level);}
-    const created=document.createElement("p");created.textContent=new Date(context.createdAt||Date.now()).toLocaleString("es-CO");box.append(created);
+    const address=document.createElement("p");address.className="receipt-address";address.textContent="Cra 51 #51-17 · Parque Berrío · Ed. Henrry 501 · Tel: 301 554 7616";
+    const socials=document.createElement("p");socials.className="receipt-socials";socials.textContent="Instagram · TikTok · Facebook: Martextiles";
+    businessInfo.append(h,address,socials);business.append(logo,businessInfo);
+    const doc=document.createElement("div");doc.className="receipt-doc";
+    const p=document.createElement("p");p.className="receipt-doc-title";p.textContent="COMPROBANTE INTERNO DE VENTA";
+    const num=document.createElement("p");num.className="receipt-doc-number";num.textContent=number;
+    const created=document.createElement("p");created.className="receipt-doc-date";created.textContent=new Date(context.createdAt||Date.now()).toLocaleString("es-CO",{dateStyle:"short",timeStyle:"short"});
+    doc.append(p,num,created);
+    if(context.level){const level=document.createElement("strong");level.className=context.level==="F"?"receipt-unit-sale":"receipt-price-level";level.textContent=context.level==="F"?"VENTA POR UNIDAD · CAT. F":`Cat. precio: ${context.level}`;doc.append(level);}
+    top.append(business,doc);box.append(top);
     if(context.cancelled){const cancelled=document.createElement("strong");cancelled.className="receipt-cancelled";cancelled.textContent="VENTA ANULADA · COPIA DE CONSULTA";box.append(cancelled);}
-    if(context.client?.nombre){const customer=document.createElement("p");customer.textContent=`Cliente: ${context.client.nombre}${context.client.documento?` · CC/NIT ${context.client.documento}`:""}`;box.append(customer);}
-    if(context.client?.direccion){const address=document.createElement("p");address.textContent=`Entrega: ${context.client.direccion}${context.client.barrio?` · ${context.client.barrio}`:""}${context.client.ciudad?` · ${context.client.ciudad}`:""}`;box.append(address);}
-    if(context.delivery?.tipo){const delivery=document.createElement("p");delivery.textContent=context.delivery.tipo==="transportadora"?`Transportadora: ${context.delivery.transportadora||""}${context.delivery.guia?` · Guía ${context.delivery.guia}`:""}`:context.delivery.tipo==="domicilio"?"Entrega a domicilio":"Recoge el cliente";box.append(delivery);}
-    box.append(document.createElement("hr"));
-    for(const item of lines){
-      const line=document.createElement("div");line.className="receipt-line";
-      const left=document.createElement("span");left.textContent=`${item.quantity} x Ref ${item.reference}${item.variant?` · ${[item.variant.color,item.variant.talla].filter(Boolean).join(" · ")}`:""} · ${money(item.price)} c/u`;
-      const right=document.createElement("span");right.textContent=money(item.quantity*item.price);
-      line.append(left,right);box.append(line);
+    const hasClient=Boolean(context.client?.nombre),hasAddress=Boolean(context.client?.direccion),hasDelivery=Boolean(context.delivery?.tipo);
+    if(hasClient||hasAddress||hasDelivery){
+      const meta=document.createElement("section");meta.className="receipt-meta";
+      if(hasClient||hasDelivery){
+        const row=document.createElement("div");row.className="receipt-meta-row";
+        if(hasClient){const customer=document.createElement("p");customer.className="receipt-client";const lbl=document.createElement("strong");lbl.textContent="Cliente: ";customer.append(lbl,`${context.client.nombre}${context.client.documento?` · CC/NIT ${context.client.documento}`:""}`);row.append(customer);}
+        if(hasDelivery){const delivery=document.createElement("p");delivery.className="receipt-delivery";const lbl=document.createElement("strong");lbl.textContent="Entrega: ";const txt=context.delivery.tipo==="transportadora"?`Transportadora ${context.delivery.transportadora||""}${context.delivery.guia?` · Guía ${context.delivery.guia}`:""}`.trim():context.delivery.tipo==="domicilio"?"Domicilio":"Recoge el cliente";delivery.append(lbl,txt);row.append(delivery);}
+        meta.append(row);
+      }
+      if(hasAddress){const addr=document.createElement("p");addr.className="receipt-delivery-address";const lbl=document.createElement("strong");lbl.textContent="Dirección: ";addr.append(lbl,`${context.client.direccion}${context.client.barrio?` · ${context.client.barrio}`:""}${context.client.ciudad?` · ${context.client.ciudad}`:""}`);meta.append(addr);}
+      box.append(meta);
     }
-    box.append(document.createElement("hr"));
+    const itemsBox=document.createElement("div");itemsBox.className="receipt-items";
+    const itemsHead=document.createElement("div");itemsHead.className="receipt-items-head";itemsHead.setAttribute("aria-hidden","true");
+    for(const col of ["Cant.","Referencia","V. unit.","Subtotal"]){const span=document.createElement("span");span.textContent=col;itemsHead.append(span);}
+    itemsBox.append(itemsHead);
+    let totalUnits=0;
+    for(const item of lines){
+      const qty=Number(item.quantity)||0;totalUnits+=qty;
+      const row=document.createElement("div");row.className="receipt-item";
+      const main=document.createElement("div");main.className="receipt-item-main";
+      const q=document.createElement("span");q.className="receipt-item-qty";q.textContent=String(qty);
+      const desc=document.createElement("span");desc.className="receipt-item-desc";desc.textContent=`Ref ${item.reference}${item.variant?` · ${[item.variant.color,item.variant.talla].filter(Boolean).join(" · ")}`:""}`;
+      const unit=document.createElement("span");unit.className="receipt-item-unit";unit.textContent=money(item.price);
+      const sub=document.createElement("span");sub.className="receipt-item-total";sub.textContent=money(qty*item.price);
+      main.append(q,desc,unit);row.append(main,sub);itemsBox.append(row);
+    }
+    box.append(itemsBox);
+    const summary=document.createElement("div");summary.className="receipt-summary";
+    const payBox=document.createElement("div");payBox.className="receipt-payments";
+    const unitsLine=document.createElement("p");unitsLine.className="receipt-units-total";const unitsLbl=document.createElement("strong");unitsLbl.textContent="Total unidades: ";unitsLine.append(unitsLbl,String(totalUnits));payBox.append(unitsLine);
+    const actualPayments=payments.filter(payment=>!['saldo_favor','contra_entrega','credito'].includes(payment.medio));
+    for(const payment of actualPayments){const line=document.createElement("p");const lbl=document.createElement("strong");lbl.textContent="Pago: ";line.append(lbl,`${payment.medio}${payment.banco?` · ${payment.banco}`:""}: ${money(payment.valor)}${payment.medio==="transferencia"&&payment.referencia_pago?` · ${payment.referencia_pago}`:""}`);payBox.append(line);}
+    const shipping=Number(context.shipping?.valor)||0;
+    if(shipping>0){const line=document.createElement("p");const lbl=document.createElement("strong");lbl.textContent="Envío adelantado: ";line.append(lbl,`${money(shipping)} (no reembolsable${context.shipping?.medio?` · ${context.shipping.medio}`:""}${context.shipping?.banco?` · ${context.shipping.banco}`:""}${context.shipping?.referencia?` · ${context.shipping.referencia}`:""})`);payBox.append(line);}
+    const codTotal=payments.filter(payment=>payment.medio==="contra_entrega").reduce((sum,payment)=>sum+Number(payment.valor||0),0),codCollected=Number(context.codCollected)||0;
+    if(codTotal>0&&codCollected>0){const collected=document.createElement("p");collected.textContent=`Recaudo recibido al entregar: ${money(codCollected)}`;payBox.append(collected);}
+    if(context.creditRemaining>0){const line=document.createElement("p");line.textContent=`${context.creditRemainingLabel||"Saldo a favor disponible"}: ${money(context.creditRemaining)}`;payBox.append(line);}
+    const totalsBox=document.createElement("div");totalsBox.className="receipt-totals";
     const appliedCredit=Number(context.creditApplied??payments.filter(payment=>payment.medio==="saldo_favor").reduce((sum,payment)=>sum+Number(payment.valor||0),0))||0;
     const totalDue=Math.max(0,Number(total)-appliedCredit);
-    const sum=document.createElement("div");sum.className="receipt-line";
-    const label=document.createElement("strong");label.textContent="TOTAL COMPRA";
-    const value=document.createElement("strong");value.textContent=money(total);sum.append(label,value);box.append(sum);
-    if(appliedCredit>0){const credit=document.createElement("div");credit.className="receipt-line";const creditLabel=document.createElement("span");creditLabel.textContent="Menos saldo a favor aplicado";const creditValue=document.createElement("span");creditValue.textContent=`− ${money(appliedCredit)}`;credit.append(creditLabel,creditValue);box.append(credit);}
-    const dueLine=document.createElement("div");dueLine.className="receipt-line";const dueLabel=document.createElement("strong");dueLabel.textContent="TOTAL A PAGAR";const dueValue=document.createElement("strong");dueValue.textContent=money(totalDue);dueLine.append(dueLabel,dueValue);box.append(dueLine);
-    const shipping=Number(context.shipping?.valor)||0;
-    if(shipping>0){const line=document.createElement("div");line.className="receipt-line";const label=document.createElement("span");label.textContent=`Envío cobrado por adelantado · no reembolsable${context.shipping?.medio?` · ${context.shipping.medio}`:""}${context.shipping?.banco?` · ${context.shipping.banco}`:""}${context.shipping?.referencia?` · ${context.shipping.referencia}`:""}`;const amount=document.createElement("span");amount.textContent=money(shipping);line.append(label,amount);box.append(line);}
-    const actualPayments=payments.filter(payment=>!['saldo_favor','contra_entrega','credito'].includes(payment.medio));
-    for(const payment of actualPayments){const line=document.createElement("p");line.textContent=`${payment.medio}${payment.banco?` · ${payment.banco}`:""}: ${money(payment.valor)}${payment.medio==="transferencia"&&payment.referencia_pago?` · ${payment.referencia_pago}`:""}`;box.append(line);}
-    const codTotal=payments.filter(payment=>payment.medio==="contra_entrega").reduce((sum,payment)=>sum+Number(payment.valor||0),0),codCollected=Number(context.codCollected)||0;
-    if(codTotal>0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="Contra entrega";const pendingValue=document.createElement("strong");pendingValue.textContent=money(Math.max(0,codTotal-codCollected));line.append(pendingLabel,pendingValue);box.append(line);if(codCollected>0){const collected=document.createElement("p");collected.textContent=`Recaudo recibido al entregar: ${money(codCollected)}`;box.append(collected);}}
+    if(appliedCredit>0){
+      const sum=document.createElement("div");sum.className="receipt-line";
+      const label=document.createElement("span");label.textContent="Total compra";
+      const value=document.createElement("span");value.textContent=money(total);sum.append(label,value);totalsBox.append(sum);
+      const credit=document.createElement("div");credit.className="receipt-line";
+      const creditLabel=document.createElement("span");creditLabel.textContent="Saldo a favor aplicado";
+      const creditValue=document.createElement("span");creditValue.textContent=`− ${money(appliedCredit)}`;credit.append(creditLabel,creditValue);totalsBox.append(credit);
+    }
+    const dueLine=document.createElement("div");dueLine.className="receipt-line receipt-grand-total";const dueLabel=document.createElement("strong");dueLabel.textContent="TOTAL A PAGAR";const dueValue=document.createElement("strong");dueValue.textContent=money(totalDue);dueLine.append(dueLabel,dueValue);totalsBox.append(dueLine);
+    if(codTotal>0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="Contra entrega";const pendingValue=document.createElement("strong");pendingValue.textContent=money(Math.max(0,codTotal-codCollected));line.append(pendingLabel,pendingValue);totalsBox.append(line);}
     const creditTotal=payments.filter(payment=>payment.medio==="credito").reduce((sum,payment)=>sum+Number(payment.valor||0),0);
-    if(creditTotal>0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="Saldo pendiente a crédito";const pendingValue=document.createElement("strong");pendingValue.textContent=money(creditTotal);line.append(pendingLabel,pendingValue);box.append(line);}
+    if(creditTotal>0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="Saldo a crédito";const pendingValue=document.createElement("strong");pendingValue.textContent=money(creditTotal);line.append(pendingLabel,pendingValue);totalsBox.append(line);}
     const paidNow=actualPayments.reduce((sum,payment)=>sum+Number(payment.valor||0),0)+shipping,pending=Math.max(0,totalDue-paidNow-codTotal-creditTotal)+Math.max(0,codTotal-codCollected);
-    if(pending>0&&codTotal<=0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="PENDIENTE";const pendingValue=document.createElement("strong");pendingValue.textContent=money(pending);line.append(pendingLabel,pendingValue);box.append(line);}
-    if(context.creditRemaining>0){const line=document.createElement("p");line.textContent=`${context.creditRemainingLabel||"Saldo a favor disponible después de esta compra"}: ${money(context.creditRemaining)}`;box.append(line);}
-    if(context.change){const line=document.createElement("div");line.className="receipt-line";const label=document.createElement("strong");label.textContent="Cambio devuelto";const amount=document.createElement("strong");amount.textContent=money(context.change);line.append(label,amount);box.append(line);}
+    if(pending>0&&codTotal<=0){const line=document.createElement("div");line.className="receipt-line";const pendingLabel=document.createElement("strong");pendingLabel.textContent="PENDIENTE";const pendingValue=document.createElement("strong");pendingValue.textContent=money(pending);line.append(pendingLabel,pendingValue);totalsBox.append(line);}
+    if(context.change){const line=document.createElement("div");line.className="receipt-line";const label=document.createElement("strong");label.textContent="Cambio devuelto";const amount=document.createElement("strong");amount.textContent=money(context.change);line.append(label,amount);totalsBox.append(line);}
+    summary.append(payBox,totalsBox);box.append(summary);
     const foot=document.createElement("p");foot.className="receipt-foot";foot.textContent="Gracias por tu compra";box.append(foot);applyReceiptSettings();
   }
   async function submitStock(event){event.preventDefault();const id=Number($("stock-product").value),quantity=Number($("stock-quantity").value),variants=state.variants.get(id)||[];if(!id||quantity<1)return;let result;if(variants.length){const variantId=Number($("stock-variant").value);if(!variantId){status("Selecciona el color o la talla que recibiste.",true);return;}result=await db.rpc("pos_registrar_movimiento_variante",{p_producto_id:id,p_variante_id:variantId,p_tipo:"entrada",p_cantidad:quantity,p_nota:$("stock-note").value.trim()||null});}else result=await db.rpc("pos_registrar_entrada",{p_producto_id:id,p_cantidad:quantity,p_nota:$("stock-note").value.trim()||null});const {data,error}=result;if(error){status(`No se pudo registrar la entrada: ${error.message}`,true);return;}$("stock-form").reset();await refreshAll();status(`Entrada registrada para Ref ${data.referencia}${data.color||data.talla?` · ${[data.color,data.talla].filter(Boolean).join(" · ")}`:""}. Existencia: ${data.existencia} unidades.`);}
@@ -604,11 +635,22 @@
   }
   function applyReceiptSettings(){
     const settings=JSON.parse(localStorage.getItem("martextiles-pos-receipt")||"{}");
-    if(settings.paper)$('receipt-paper').value=settings.paper;if(settings.font)$('receipt-font').value=settings.font;
-    const widths={"58mm":"58mm","80mm":"80mm",a4:"180mm",letter:"7in"},pageSizes={"58mm":"58mm auto","80mm":"80mm auto",a4:"A4",letter:"Letter"},pageMargins={"58mm":"0","80mm":"0",a4:"10mm",letter:"10mm"},fonts={small:"11px",normal:"13px",large:"16px"};
-    $('receipt-dialog').style.setProperty("--receipt-width",widths[$('receipt-paper').value]||"80mm");$('receipt-dialog').style.setProperty("--receipt-font-size",fonts[$('receipt-font').value]||"13px");
-    $('receipt-dialog').dataset.paper=$('receipt-paper').value;
-    let printPage=document.getElementById("pos-print-page");if(!printPage){printPage=document.createElement("style");printPage.id="pos-print-page";document.head.append(printPage);}printPage.textContent=`@media print{@page{size:${pageSizes[$('receipt-paper').value]||"80mm auto"};margin:${pageMargins[$('receipt-paper').value]||"0"}}}`;
+    const paperSelect=$('receipt-paper'),fontSelect=$('receipt-font');
+    if(settings.paper&&[...paperSelect.options].some(opt=>opt.value===settings.paper))paperSelect.value=settings.paper;
+    if(settings.font&&[...fontSelect.options].some(opt=>opt.value===settings.font))fontSelect.value=settings.font;
+    const paper=paperSelect.value||"half-letter",font=fontSelect.value||"normal";
+    const isThermal=paper==="58mm"||paper==="80mm",isHalfLetter=paper==="half-letter"||paper==="half-letter-landscape";
+    const widths={"58mm":"58mm","80mm":"80mm","half-letter":"127mm","half-letter-landscape":"204mm",a4:"185mm",letter:"190mm"};
+    const pageSizes={"58mm":"58mm auto","80mm":"80mm auto","half-letter":"5.5in 8.5in","half-letter-landscape":"8.5in 5.5in",a4:"A4",letter:"Letter"};
+    const pageMargins={"58mm":"0","80mm":"0","half-letter":"6mm","half-letter-landscape":"5mm",a4:"10mm",letter:"10mm"};
+    const fontScale=isHalfLetter?{small:"9.5px",normal:"11px",large:"12.5px"}:isThermal?{small:"10.5px",normal:"12.5px",large:"15px"}:{small:"11px",normal:"12.5px",large:"14.5px"};
+    const dialog=$('receipt-dialog');
+    dialog.style.setProperty("--receipt-width",widths[paper]||"127mm");
+    dialog.style.setProperty("--receipt-font-size",fontScale[font]||fontScale.normal);
+    dialog.dataset.paper=paper;
+    dialog.dataset.layout=isThermal?"thermal":"sheet";
+    let printPage=document.getElementById("pos-print-page");if(!printPage){printPage=document.createElement("style");printPage.id="pos-print-page";document.head.append(printPage);}
+    printPage.textContent=`@media print{@page{size:${pageSizes[paper]||"5.5in 8.5in"};margin:${pageMargins[paper]||"6mm"}}}`;
   }
   function parseCop(value){
     let clean=String(value??"").replace(/[^0-9,.-]/g,"");if(!clean)return null;
@@ -749,7 +791,7 @@
   $('close-advance').addEventListener("click",()=>$('advance-dialog').close());
   $('advance-dialog').addEventListener("click",event=>{if(event.target===$('advance-dialog'))$('advance-dialog').close();});
   for(const field of [$('receipt-paper'),$('receipt-font')])field.addEventListener("change",()=>{localStorage.setItem("martextiles-pos-receipt",JSON.stringify({paper:$('receipt-paper').value,font:$('receipt-font').value}));applyReceiptSettings();});
-  $('receipt-print').addEventListener("click",()=>{applyReceiptSettings();window.print();});
+  $('receipt-print').addEventListener("click",()=>{applyReceiptSettings();document.activeElement?.blur?.();window.print();});
   $('close-receipt').addEventListener("click",()=>$('receipt-dialog').close());
   $('receipt-dialog').addEventListener("click",event=>{if(event.target===$('receipt-dialog'))$('receipt-dialog').close();});
   $("delivery-type").addEventListener("change",toggleDeliveryFields);

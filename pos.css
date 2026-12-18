@@ -28,4 +28,95 @@
 
 .receipt-business{text-align:center;margin-bottom:8px}.receipt-business-logo{display:block;width:22mm;height:22mm;object-fit:contain;margin:0 auto 4px}.receipt-business>p{font-size:.82em;line-height:1.25;overflow-wrap:anywhere}.receipt-business .receipt-socials{font-size:.72em}.receipt-business .receipt-logo{font-size:1.45em;font-weight:900}.receipt-unit-sale,.receipt-price-level{display:block;text-align:center;margin:5px 0}.receipt-unit-sale{padding:4px;border:1px solid #111;font-weight:900}.sale-card.sale-unit-level{border-top:4px solid #0c8b66}.sale-unit-level .sale-summary>div:last-child{font-weight:800;color:#075e45}
 
+/* Factura organizada: diseño compacto de hoja (media carta, carta, A4) y tirilla térmica. */
+.receipt-shell{width:min(calc(var(--receipt-width,127mm) + 32px),calc(100vw - 28px))}
+.receipt-top,.receipt-meta,.receipt-item,.receipt-summary{break-inside:avoid;page-break-inside:avoid}
+.receipt-cancelled{margin:5px 0;padding:3px 6px;font-size:.88em}
+
+/* Modo tirilla térmica (58 mm / 80 mm) */
+#receipt-dialog[data-layout="thermal"] .receipt-business-logo{width:16mm;height:16mm;margin:0 auto 3px}
+#receipt-dialog[data-layout="thermal"] .receipt-business-info p{font-size:.8em;line-height:1.2}
+#receipt-dialog[data-layout="thermal"] .receipt-doc{margin-top:4px}
+#receipt-dialog[data-layout="thermal"] .receipt-doc-title{font-weight:700;font-size:.9em}
+#receipt-dialog[data-layout="thermal"] .receipt-doc-number{font-weight:900;font-size:1.05em}
+#receipt-dialog[data-layout="thermal"] .receipt-doc-date{font-size:.86em}
+#receipt-dialog[data-layout="thermal"] .receipt-meta{border-top:1px dashed #333;border-bottom:1px dashed #333;padding:4px 0;margin:5px 0;font-size:.9em}
+#receipt-dialog[data-layout="thermal"] .receipt-meta p{margin:2px 0}
+#receipt-dialog[data-layout="thermal"] .receipt-items-head{display:none}
+#receipt-dialog[data-layout="thermal"] .receipt-item{display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding:2px 0}
+#receipt-dialog[data-layout="thermal"] .receipt-item-main{min-width:0;overflow-wrap:anywhere}
+#receipt-dialog[data-layout="thermal"] .receipt-item-qty::after{content:" x "}
+#receipt-dialog[data-layout="thermal"] .receipt-item-unit::before{content:" · "}
+#receipt-dialog[data-layout="thermal"] .receipt-item-unit::after{content:" c/u"}
+#receipt-dialog[data-layout="thermal"] .receipt-item-total{white-space:nowrap;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="thermal"] .receipt-summary{display:flex;flex-direction:column-reverse;gap:4px;border-top:1px dashed #333;padding-top:5px;margin-top:5px}
+#receipt-dialog[data-layout="thermal"] .receipt-payments p{margin:2px 0;font-size:.88em}
+#receipt-dialog[data-layout="thermal"] .receipt-totals{display:grid;gap:2px}
+#receipt-dialog[data-layout="thermal"] .receipt-grand-total{padding:2px 0}
+
+/* Modo hoja organizada (media carta vertical/horizontal, carta, A4) */
+#receipt-dialog[data-layout="sheet"] .receipt{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;line-height:1.25;padding:8px 2px}
+#receipt-dialog[data-layout="sheet"] :where(h2,p){text-align:left;margin:0}
+#receipt-dialog[data-layout="sheet"] .receipt-top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(36%,auto);gap:10px;align-items:center;padding-bottom:6px;border-bottom:1.5px solid #1e293b}
+#receipt-dialog[data-layout="sheet"] .receipt-business{display:flex;align-items:center;gap:8px;margin:0;text-align:left}
+#receipt-dialog[data-layout="sheet"] .receipt-business-logo{width:11mm;height:11mm;margin:0;flex:0 0 auto}
+#receipt-dialog[data-layout="sheet"] .receipt-business-info{min-width:0}
+#receipt-dialog[data-layout="sheet"] .receipt-business .receipt-logo{font-size:1.35em;line-height:1.1;font-weight:900;margin:0 0 2px;text-align:left}
+#receipt-dialog[data-layout="sheet"] .receipt-address{font-size:.78em;line-height:1.2;color:#222}
+#receipt-dialog[data-layout="sheet"] .receipt-socials{font-size:.73em;line-height:1.2;color:#475569;margin-top:1px}
+#receipt-dialog[data-layout="sheet"] .receipt-doc{display:flex;flex-direction:column;align-items:flex-end;gap:1px;text-align:right}
+#receipt-dialog[data-layout="sheet"] .receipt-doc-title{font-size:.72em;font-weight:800;letter-spacing:.03em;color:#334155;text-align:right}
+#receipt-dialog[data-layout="sheet"] .receipt-doc-number{font-size:1.15em;font-weight:900;color:#0f172a;text-align:right;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="sheet"] .receipt-doc-date{font-size:.78em;color:#334155;text-align:right;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="sheet"] .receipt-price-level,#receipt-dialog[data-layout="sheet"] .receipt-unit-sale{display:inline-block;margin:2px 0 0;padding:1px 6px;border-radius:3px;font-size:.74em;text-align:right}
+#receipt-dialog[data-layout="sheet"] .receipt-price-level{border:1px solid #94a3b8;font-weight:700;color:#1e293b}
+#receipt-dialog[data-layout="sheet"] .receipt-unit-sale{border:1.5px solid #111;font-weight:900;color:#111}
+#receipt-dialog[data-layout="sheet"] .receipt-meta{margin:5px 0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;font-size:.86em;line-height:1.25}
+#receipt-dialog[data-layout="sheet"] .receipt-meta-row{display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
+#receipt-dialog[data-layout="sheet"] .receipt-meta p{overflow-wrap:anywhere}
+#receipt-dialog[data-layout="sheet"] .receipt-delivery-address{margin-top:2px;padding-top:2px;border-top:1px dashed #cbd5e1}
+#receipt-dialog[data-layout="sheet"] .receipt-items{margin:5px 0}
+#receipt-dialog[data-layout="sheet"] .receipt-items-head,#receipt-dialog[data-layout="sheet"] .receipt-item{display:grid;grid-template-columns:3.2em minmax(0,1fr) 6.5em 7.2em;gap:6px;align-items:baseline}
+#receipt-dialog[data-layout="sheet"] .receipt-items-head{padding:3px 4px;border-top:1px solid #1e293b;border-bottom:1px solid #1e293b;background:#f1f5f9;font-size:.78em;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:#1e293b}
+#receipt-dialog[data-layout="sheet"] .receipt-items-head span:nth-child(1){text-align:center}
+#receipt-dialog[data-layout="sheet"] .receipt-items-head span:nth-child(3),#receipt-dialog[data-layout="sheet"] .receipt-items-head span:nth-child(4){text-align:right}
+#receipt-dialog[data-layout="sheet"] .receipt-item{padding:3px 4px;border-bottom:1px solid #e2e8f0}
+#receipt-dialog[data-layout="sheet"] .receipt-item-main{display:contents}
+#receipt-dialog[data-layout="sheet"] .receipt-item-qty{text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="sheet"] .receipt-item-desc{min-width:0;overflow-wrap:anywhere}
+#receipt-dialog[data-layout="sheet"] .receipt-item-unit,#receipt-dialog[data-layout="sheet"] .receipt-item-total{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="sheet"] .receipt-item-total{font-weight:700}
+#receipt-dialog[data-layout="sheet"] .receipt-summary{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(42%,1fr);gap:10px;align-items:start;margin-top:5px;padding-top:5px;border-top:1.5px solid #1e293b}
+#receipt-dialog[data-layout="sheet"] .receipt-payments{font-size:.83em;line-height:1.28;color:#1e293b}
+#receipt-dialog[data-layout="sheet"] .receipt-payments p{margin:0 0 2px;overflow-wrap:anywhere}
+#receipt-dialog[data-layout="sheet"] .receipt-totals{display:grid;gap:2px}
+#receipt-dialog[data-layout="sheet"] .receipt-totals .receipt-line{gap:8px;font-variant-numeric:tabular-nums}
+#receipt-dialog[data-layout="sheet"] .receipt-grand-total{font-size:1.08em;padding:3px 0;border-top:1px solid #1e293b;border-bottom:1.5px solid #1e293b;margin:1px 0}
+#receipt-dialog[data-layout="sheet"] .receipt-foot{margin:6px 0 0;text-align:center;font-size:.78em;color:#475569}
+
+/* Ajuste extra compacto para hoja media carta */
+#receipt-dialog[data-paper="half-letter"] .receipt-business-logo{width:10mm;height:10mm}
+#receipt-dialog[data-paper="half-letter"] .receipt-top{padding-bottom:4px;gap:8px}
+#receipt-dialog[data-paper="half-letter"] .receipt-meta{margin:4px 0;padding:3px 5px}
+#receipt-dialog[data-paper="half-letter"] .receipt-item{padding:2.5px 4px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt{line-height:1.2;padding:4px 2px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-business-logo{width:9.5mm;height:9.5mm}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-top{padding-bottom:4px;gap:8px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-meta{margin:3px 0;padding:3px 5px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-items{margin:3px 0}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-items-head,#receipt-dialog[data-paper="half-letter-landscape"] .receipt-item{padding:2px 4px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-summary{margin-top:4px;padding-top:4px}
+#receipt-dialog[data-paper="half-letter-landscape"] .receipt-foot{margin-top:4px}
+
+@media print{
+  html,body{background:#fff!important;margin:0!important;padding:0!important}
+  #receipt-dialog,#receipt-dialog *{outline:none!important}
+  #receipt-dialog::backdrop{display:none!important;background:transparent!important}
+  #receipt-dialog[open],#receipt-dialog:modal{position:static!important;inset:auto!important;border:0!important;outline:0!important;box-shadow:none!important;background:#fff!important}
+  #receipt-dialog[open][data-layout="sheet"]{width:100%!important}
+  #receipt-dialog[data-layout="sheet"] .receipt{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif!important;line-height:1.22!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #receipt-dialog[data-layout="sheet"] .receipt .receipt-logo{text-align:left!important}
+  #receipt-dialog[data-layout="sheet"] .receipt-foot{margin-top:5px!important}
+}
+
 .followup-filter-label{display:flex;align-items:center;gap:10px;max-width:420px;margin:8px 0 12px;font-weight:700}.followup-filter-label select{flex:1}.sale-card.follow-up-cod{border-left:5px solid #d97706;background:#fffbeb}.sale-card.follow-up-credit{border-left:5px solid #2563eb;background:#eff6ff}.sale-card.follow-up-cod.follow-up-credit{border-left-color:#7c3aed;background:#f5f3ff}
