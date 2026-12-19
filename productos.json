@@ -232,7 +232,7 @@
            "precios": [
            { "cantidad": 6, "valor": 71994, "Unidad": "$11.999 c/u" },
            { "cantidad": 12, "valor": 119999, "Unidad": "$9.999 c/u" },
-           { "cantidad": 120, "valor": 1140000, "Unidad": "$9500 c/u" }
+           { "cantidad": 120, "valor": 1140000, "Unidad": "$9.500 c/u" }
         ],
            "imagenes": [
            "img/3317.jpg"
@@ -288,7 +288,7 @@
            "precios": [
            { "cantidad": 6, "valor": 71994, "Unidad": "$11.999 c/u" },
            { "cantidad": 12, "valor": 119999, "Unidad": "$9.999 c/u" },
-           { "cantidad": 120, "valor": 9599, "Unidad": "$9.499.599 c/u" }
+           { "cantidad": 120, "valor": 9599, "Unidad": "$9.599 c/u" }
         ],
            "imagenes": [
            "img/3324.jpg"
@@ -526,7 +526,7 @@
            "precios": [        
            { "cantidad": 6, "valor": 71994, "Unidad": "$11.999 c/u" },
            { "cantidad": 12, "valor": 119999, "Unidad": "$9.999 c/u" },
-           { "cantidad": 120, "valor": 9499, "Unidad": "$9.499.599 c/u" }
+           { "cantidad": 120, "valor": 9499, "Unidad": "$9.499 c/u" }
         ],
            "imagenes": [
            "img/3356.jpg"
@@ -1008,7 +1008,7 @@
            "precios": [
             { "cantidad": 6, "valor": 107994, "Unidad": "$17.999 c/u" },
             { "cantidad": 12, "valor": 191988, "Unidad": "$15.999 c/u" },
-            { "cantidad": 120, "valor": 1860000, "Unidad": "$15.500c/u" }
+            { "cantidad": 120, "valor": 1860000, "Unidad": "$15.500 c/u" }
           ],
            "imagenes": [
            "img/9908XL.png"

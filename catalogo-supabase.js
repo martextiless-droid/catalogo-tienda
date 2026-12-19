@@ -156,6 +156,56 @@
     aplicarFiltroActual();
   }
 
+  // Opcional: mapa de URLs de video por referencia normalizada (p. ej. { "1065": "video/1065.mp4" }).
+  // Por convención, también se intenta automáticamente "video/<referencia>.mp4" con respaldo seguro a imagen.
+  const BEST_SELLER_VIDEOS = {};
+
+  function formatearIdentidadBanner(leader) {
+    const rawName = String(leader.nombre || "").trim();
+    const rawRef = String(leader.referencia || "").trim();
+    const cleanRef = normalizarReferencia(rawRef);
+    const refLabel = rawRef ? `Ref ${rawRef.replace(/^ref(?:erencia)?\s*[:#]?\s*/i, "").trim()}` : "";
+
+    if (!rawName && !refLabel) return { name: "Producto destacado", ref: "" };
+    if (!refLabel) return { name: rawName, ref: "" };
+
+    const normalizedName = normalizarReferencia(rawName);
+    const nameAlreadyHasRef = !rawName
+      || normalizedName === cleanRef
+      || (cleanRef && rawName.toLowerCase().includes(cleanRef));
+
+    if (nameAlreadyHasRef) {
+      return { name: rawName && normalizedName !== cleanRef ? rawName : "", ref: refLabel };
+    }
+    return { name: rawName, ref: refLabel };
+  }
+
+  function resolverCandidatosVideo(leader) {
+    const candidatos = [];
+    if (leader.video_url) candidatos.push(String(leader.video_url).trim());
+    const ref = normalizarReferencia(leader.referencia);
+    if (ref && BEST_SELLER_VIDEOS[ref]) candidatos.push(BEST_SELLER_VIDEOS[ref]);
+    if (ref) {
+      const encoded = encodeURIComponent(ref);
+      candidatos.push(`video/${encoded}.mp4`, `video/${encoded}.webm`);
+    }
+    return [...new Set(candidatos.filter(Boolean))];
+  }
+
+  function resumenPrecioMayorista(lista) {
+    const validos = (Array.isArray(lista) ? lista : [])
+      .map(p => ({ cantidad_minima: Number(p.cantidad_minima) || 0, precio_unitario: Number(p.precio_unitario) || 0 }))
+      .filter(p => p.cantidad_minima > 0 && p.precio_unitario > 0)
+      .sort((a, b) => a.cantidad_minima - b.cantidad_minima);
+    const mejor = validos.at(-1);
+    if (!mejor) return { value: "Precio por consultar", note: "Tarifa mayorista", tiers: [] };
+    return {
+      value: `$${Math.round(mejor.precio_unitario).toLocaleString("es-CO")} c/u`,
+      note: `Mayorista desde ${mejor.cantidad_minima} unds.`,
+      tiers: validos
+    };
+  }
+
   async function cargarBannerMasVendido() {
     const banner = document.getElementById("best-seller-banner");
     if (!banner) return;
@@ -164,56 +214,228 @@
     const lideres = new Map((data || []).map(item => [item.periodo, item]));
     if (!lideres.size) { banner.hidden = true; return; }
 
-    const labels = { semana: "La más vendida de la semana", mes: "La más vendida del mes", anio: "La más vendida del año" };
+    const leaderIds = [...new Set((data || []).map(item => item.producto_id).filter(Boolean))];
+    const preciosPorLider = new Map();
+    if (leaderIds.length) {
+      const { data: preciosData, error: preciosError } = await cliente
+        .from("precios")
+        .select("producto_id, cantidad_minima, precio_unitario")
+        .in("producto_id", leaderIds)
+        .order("cantidad_minima", { ascending: true });
+      if (!preciosError) {
+        for (const row of preciosData || []) {
+          const list = preciosPorLider.get(row.producto_id) || [];
+          list.push(row);
+          preciosPorLider.set(row.producto_id, list);
+        }
+      }
+    }
+
+    const labels = {
+      semana: "La más vendida de la semana",
+      mes: "La más vendida del mes",
+      anio: "La más vendida del año"
+    };
+    const periodNotes = {
+      semana: "unidades netas · esta semana",
+      mes: "unidades netas · este mes",
+      anio: "unidades netas · este año"
+    };
+
     const buttons = [...banner.querySelectorAll("[data-best-seller-period]")];
     const title = document.getElementById("best-seller-title");
-    const description = document.getElementById("best-seller-description");
-    const units = document.getElementById("best-seller-units");
-    const reference = document.getElementById("best-seller-reference");
+    const nameEl = document.getElementById("best-seller-name");
+    const refEl = document.getElementById("best-seller-ref");
+    const priceEl = document.getElementById("best-seller-price");
+    const priceNoteEl = document.getElementById("best-seller-price-note");
+    const unitsEl = document.getElementById("best-seller-units");
+    const unitsNoteEl = document.getElementById("best-seller-units-note");
+    const addBtn = document.getElementById("best-seller-add");
     const productLink = document.getElementById("best-seller-product");
+    const mediaLink = document.getElementById("best-seller-media-link");
     const image = document.getElementById("best-seller-image");
+    const video = document.getElementById("best-seller-video");
     const placeholder = document.getElementById("best-seller-image-placeholder");
-    const availablePeriods = buttons.map(button => button.dataset.bestSellerPeriod).filter(period => lideres.has(period));
-    let activePeriod = availablePeriods.includes(banner.dataset.period) ? banner.dataset.period : (availablePeriods.includes("semana") ? "semana" : availablePeriods[0]);
 
-    const selectPeriod = period => {
+    const availablePeriods = buttons.map(button => button.dataset.bestSellerPeriod).filter(period => lideres.has(period));
+    let activePeriod = availablePeriods.includes(banner.dataset.period)
+      ? banner.dataset.period
+      : (availablePeriods.includes("semana") ? "semana" : availablePeriods[0]);
+    let mediaRequestId = 0;
+    let currentMediaKey = "";
+    let switchTimer = null;
+
+    const resetVideo = () => {
+      if (!video) return;
+      video.onloadeddata = null;
+      video.onplaying = null;
+      video.onerror = null;
+      try { video.pause(); } catch (_) {}
+      video.removeAttribute("src");
+      video.removeAttribute("poster");
+      video.load();
+      mediaLink?.classList.remove("is-video-ready");
+    };
+
+    const cargarMedioBanner = (leader, photo, altText, animate = false) => {
+      const requestId = ++mediaRequestId;
+      const mediaKey = `${leader.producto_id || ""}|${leader.referencia || ""}|${photo}`;
+      const sameMedia = currentMediaKey && currentMediaKey === mediaKey;
+      if (sameMedia) return;
+      currentMediaKey = mediaKey;
+
+      if (animate && mediaLink) {
+        mediaLink.classList.add("is-media-switching");
+        window.setTimeout(() => {
+          if (requestId === mediaRequestId) mediaLink.classList.remove("is-media-switching");
+        }, 240);
+      }
+
+      resetVideo();
+
+      if (photo) {
+        image.hidden = false;
+        placeholder.hidden = true;
+        image.alt = altText;
+        image.classList.remove("is-ken-burns");
+        image.onerror = () => {
+          if (requestId !== mediaRequestId) return;
+          image.hidden = true;
+          placeholder.hidden = false;
+        };
+        image.src = photo;
+        void image.offsetWidth;
+        image.classList.add("is-ken-burns");
+      } else {
+        image.hidden = true;
+        image.removeAttribute("src");
+        placeholder.hidden = false;
+      }
+
+      if (!video) return;
+      const candidates = resolverCandidatosVideo(leader);
+      if (!candidates.length) return;
+
+      const tryCandidate = index => {
+        if (requestId !== mediaRequestId) return;
+        if (index >= candidates.length) {
+          resetVideo();
+          return;
+        }
+        const src = candidates[index];
+        video.muted = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.autoplay = true;
+        video.preload = "metadata";
+        if (photo) video.poster = photo;
+
+        const revealVideo = () => {
+          if (requestId !== mediaRequestId) return;
+          if (video.videoWidth > 0) mediaLink?.classList.add("is-video-ready");
+        };
+
+        video.onloadeddata = () => {
+          if (requestId !== mediaRequestId) return;
+          const playAttempt = video.play();
+          if (playAttempt && typeof playAttempt.then === "function") {
+            playAttempt.then(revealVideo).catch(() => {
+              if (requestId === mediaRequestId) mediaLink?.classList.remove("is-video-ready");
+            });
+          } else {
+            revealVideo();
+          }
+        };
+        video.onplaying = revealVideo;
+        video.onerror = () => tryCandidate(index + 1);
+        video.src = src;
+        video.load();
+      };
+
+      tryCandidate(0);
+    };
+
+    const selectPeriod = (period, { animate = false } = {}) => {
       const leader = lideres.get(period);
       if (!leader) return;
       activePeriod = period;
       banner.dataset.period = period;
       buttons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.bestSellerPeriod === period)));
-      title.textContent = labels[period];
-      const identifier = leader.referencia ? `Ref ${leader.referencia}` : (leader.nombre || "Producto destacado");
-      description.textContent = leader.nombre && leader.referencia ? `${leader.nombre} · ${identifier}` : identifier;
-      units.textContent = `${Number(leader.unidades).toLocaleString("es-CO")} unidades netas vendidas en este periodo`;
-      reference.textContent = identifier;
-      productLink.href = `producto.html?id=${encodeURIComponent(leader.producto_id)}&origen=supabase`;
-      const photo = leader.imagen_url || leader.imagenes_url?.[0] || "";
-      image.hidden = !photo;
-      placeholder.hidden = Boolean(photo);
-      if (photo) {
-        image.alt = identifier;
-        image.onerror = () => { image.hidden = true; placeholder.hidden = false; };
-        image.src = photo;
-      } else {
-        image.removeAttribute("src");
+
+      if (animate) {
+        banner.classList.add("is-switching");
+        window.clearTimeout(switchTimer);
+        switchTimer = window.setTimeout(() => banner.classList.remove("is-switching"), 220);
       }
+
+      title.textContent = labels[period];
+      const { name, ref } = formatearIdentidadBanner(leader);
+      nameEl.textContent = name;
+      nameEl.hidden = !name;
+      refEl.textContent = ref;
+      refEl.hidden = !ref;
+
+      const precioInfo = resumenPrecioMayorista(preciosPorLider.get(leader.producto_id));
+      priceEl.textContent = precioInfo.value;
+      priceNoteEl.textContent = precioInfo.note;
+
+      unitsEl.textContent = `${Number(leader.unidades || 0).toLocaleString("es-CO")} unds.`;
+      unitsNoteEl.textContent = periodNotes[period] || "unidades netas vendidas";
+
+      const detailHref = `producto.html?id=${encodeURIComponent(leader.producto_id)}&origen=supabase`;
+      productLink.href = detailHref;
+      const altText = [name, ref].filter(Boolean).join(" · ") || "Producto más vendido";
+      if (mediaLink) {
+        mediaLink.href = detailHref;
+        mediaLink.setAttribute("aria-label", `Ver ${altText}`);
+      }
+
+      const photo = leader.imagen_url || leader.imagenes_url?.[0] || "";
+      if (addBtn) {
+        addBtn.dataset.id = `supabase-${leader.producto_id}`;
+        addBtn.dataset.name = leader.referencia || leader.nombre || `ID ${leader.producto_id}`;
+        addBtn.dataset.prices = JSON.stringify(precioInfo.tiers);
+        addBtn.dataset.image = photo;
+        window.MartexCart?.setProductPrices(leader.producto_id, precioInfo.tiers);
+      }
+
+      cargarMedioBanner(leader, photo, altText, animate);
     };
 
     buttons.forEach(button => {
       button.disabled = !lideres.has(button.dataset.bestSellerPeriod);
-      button.onclick = () => selectPeriod(button.dataset.bestSellerPeriod);
+      button.onclick = () => {
+        selectPeriod(button.dataset.bestSellerPeriod, { animate: true });
+        restartRotation();
+      };
     });
-    banner.hidden = false;
-    selectPeriod(activePeriod);
 
-    if (banner._bestSellerRotationTimer) window.clearInterval(banner._bestSellerRotationTimer);
-    if (availablePeriods.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const stopRotation = () => {
+      if (banner._bestSellerRotationTimer) {
+        window.clearInterval(banner._bestSellerRotationTimer);
+        banner._bestSellerRotationTimer = null;
+      }
+    };
+    const restartRotation = () => {
+      stopRotation();
+      if (availablePeriods.length <= 1 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       banner._bestSellerRotationTimer = window.setInterval(() => {
+        if (banner._bestSellerHovered || banner.contains(document.activeElement)) return;
         const current = availablePeriods.indexOf(activePeriod);
-        selectPeriod(availablePeriods[(current + 1) % availablePeriods.length]);
-      }, 8000);
+        selectPeriod(availablePeriods[(current + 1) % availablePeriods.length], { animate: true });
+      }, 9000);
+    };
+
+    if (!banner._bestSellerHoverBound) {
+      banner._bestSellerHovered = false;
+      banner.addEventListener("mouseenter", () => { banner._bestSellerHovered = true; });
+      banner.addEventListener("mouseleave", () => { banner._bestSellerHovered = false; });
+      banner._bestSellerHoverBound = true;
     }
+
+    banner.hidden = false;
+    selectPeriod(activePeriod, { animate: false });
+    restartRotation();
   }
 
   Promise.all([cargarCategoriasCatalogo(),cargarProductosPublicados()]).catch(error => {

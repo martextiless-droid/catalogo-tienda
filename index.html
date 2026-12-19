@@ -83,22 +83,45 @@ src="https://www.facebook.com/tr?id=1328987255274375&ev=PageView&noscript=1"
 </nav>
 
 <section id="best-seller-banner" class="best-seller-banner" aria-label="Producto más vendido" hidden>
-  <div class="best-seller-copy">
-    <p class="best-seller-kicker">Favorita de nuestros clientes</p>
-    <h2 id="best-seller-title">La más vendida de la semana</h2>
-    <p id="best-seller-description" class="best-seller-description">Descubre la referencia que más eligieron.</p>
-    <div class="best-seller-periods" role="group" aria-label="Periodo de ventas">
-      <button type="button" data-best-seller-period="semana" aria-pressed="true">Semana</button>
-      <button type="button" data-best-seller-period="mes" aria-pressed="false">Mes</button>
-      <button type="button" data-best-seller-period="anio" aria-pressed="false">Año</button>
+  <div class="best-seller-inner">
+    <div class="best-seller-copy">
+      <p class="best-seller-badge">
+        <span class="best-seller-badge-dot" aria-hidden="true"></span>
+        <span>TOP VENTAS · POS</span>
+      </p>
+      <h2 id="best-seller-title">La más vendida de la semana</h2>
+      <div id="best-seller-identity" class="best-seller-identity">
+        <span id="best-seller-name" class="best-seller-name"></span>
+        <span id="best-seller-ref" class="best-seller-ref"></span>
+      </div>
+      <div class="best-seller-metrics" aria-live="polite">
+        <div class="best-seller-metric">
+          <strong id="best-seller-price" class="best-seller-price-value">Precio por consultar</strong>
+          <span id="best-seller-price-note" class="best-seller-metric-label">Tarifa mayorista</span>
+        </div>
+        <div class="best-seller-metric">
+          <strong id="best-seller-units" class="best-seller-units-value">—</strong>
+          <span id="best-seller-units-note" class="best-seller-metric-label">unidades netas vendidas</span>
+        </div>
+      </div>
+      <div class="best-seller-periods" role="group" aria-label="Periodo de ventas">
+        <button type="button" data-best-seller-period="semana" aria-pressed="true">Semana</button>
+        <button type="button" data-best-seller-period="mes" aria-pressed="false">Mes</button>
+        <button type="button" data-best-seller-period="anio" aria-pressed="false">Año</button>
+      </div>
+      <div class="best-seller-actions">
+        <button id="best-seller-add" type="button" class="best-seller-btn-primary add-to-cart">Agregar al pedido</button>
+        <a id="best-seller-product" class="best-seller-btn-secondary" href="#catalogo">Ver referencia <span aria-hidden="true">→</span></a>
+      </div>
     </div>
-    <p id="best-seller-units" class="best-seller-units" aria-live="polite"></p>
+    <a id="best-seller-media-link" class="best-seller-media" href="#catalogo" aria-label="Ver referencia destacada">
+      <img id="best-seller-image" class="best-seller-image" alt="" decoding="async">
+      <video id="best-seller-video" class="best-seller-video" autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>
+      <div id="best-seller-image-placeholder" class="best-seller-placeholder" hidden>
+        <span>MarTextiles</span>
+      </div>
+    </a>
   </div>
-  <a id="best-seller-product" class="best-seller-product" href="#catalogo">
-    <span class="best-seller-photo-wrap"><img id="best-seller-image" alt="" loading="lazy"><span id="best-seller-image-placeholder">MarTextiles</span></span>
-    <span id="best-seller-reference" class="best-seller-reference"></span>
-    <span class="best-seller-cta">Ver producto <span aria-hidden="true">→</span></span>
-  </a>
 </section>
 
 <section class="catalog-tools" aria-label="Buscar y filtrar productos">

@@ -56,9 +56,10 @@
     return title ? title.textContent.trim() : `Ref ${btn.dataset.id||""}`.trim();
   }
   function getProductImage(btn){
+    const explicitImage=btn.dataset.image||"";
     const cardImage=btn.closest(".product")?.querySelector("img");
     const detailImage=document.getElementById("product-img");
-    const source=cardImage?.currentSrc||cardImage?.src||detailImage?.currentSrc||detailImage?.src||"";
+    const source=explicitImage||cardImage?.currentSrc||cardImage?.src||detailImage?.currentSrc||detailImage?.src||"";
     try {
       const imageUrl=new URL(source,location.href);
       return ["http:","https:"].includes(imageUrl.protocol)?imageUrl.href:"";
