@@ -277,7 +277,7 @@
     if (!esVistaInicioSinFiltros()) {
       banner.hidden = true;
       if (banner._bestSellerRotationTimer) {
-        window.clearInterval(banner._bestSellerRotationTimer);
+        window.clearTimeout(banner._bestSellerRotationTimer);
         banner._bestSellerRotationTimer = null;
       }
       return;
@@ -348,6 +348,11 @@
     const image = document.getElementById("best-seller-image");
     const video = document.getElementById("best-seller-video");
     const placeholder = document.getElementById("best-seller-image-placeholder");
+    const progressBar = document.getElementById("best-seller-progress-bar");
+    const progressTrack = progressBar?.parentElement || null;
+    const ROTATION_MS = 5000;
+    const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const finePointerQuery = window.matchMedia("(pointer: fine)");
 
     const availablePeriods = buttons.map(button => button.dataset.bestSellerPeriod).filter(period => lideres.has(period));
     let activePeriod = availablePeriods.includes(banner.dataset.period)
@@ -527,23 +532,185 @@
       };
     });
 
+    const canRotate = () =>
+      availablePeriods.length > 1 && !reducedMotionQuery.matches && !banner.hidden && esVistaInicioSinFiltros();
+
+    let remainingMs = ROTATION_MS;
+    let cycleStartAt = 0;
+
+    const restartProgressVisual = () => {
+      if (!progressTrack || !progressBar) return;
+      const enabled = canRotate();
+      progressTrack.hidden = !enabled;
+      banner.style.setProperty("--bs-rotation-ms", `${ROTATION_MS}ms`);
+      progressBar.classList.remove("is-running");
+      if (!enabled) return;
+      void progressBar.offsetWidth;
+      progressBar.classList.add("is-running");
+    };
+
     const stopRotation = () => {
       if (banner._bestSellerRotationTimer) {
-        window.clearInterval(banner._bestSellerRotationTimer);
+        window.clearTimeout(banner._bestSellerRotationTimer);
         banner._bestSellerRotationTimer = null;
       }
     };
-    const restartRotation = () => {
+
+    const scheduleStep = delayMs => {
       stopRotation();
-      if (banner.hidden || !esVistaInicioSinFiltros()) return;
-      if (availablePeriods.length <= 1 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      banner._bestSellerRotationTimer = window.setInterval(() => {
-        if (banner.hidden || !esVistaInicioSinFiltros()) { stopRotation(); return; }
-        if (banner._bestSellerHovered || banner.contains(document.activeElement)) return;
+      if (!canRotate()) return;
+      remainingMs = Math.max(120, delayMs);
+      cycleStartAt = performance.now();
+      banner.classList.remove("is-rotation-paused");
+      banner._bestSellerRotationTimer = window.setTimeout(() => {
+        if (!canRotate()) { stopRotation(); return; }
         const current = availablePeriods.indexOf(activePeriod);
         selectPeriod(availablePeriods[(current + 1) % availablePeriods.length], { animate: true });
-      }, 5000);
+        restartRotation();
+      }, remainingMs);
     };
+
+    const pauseRotation = () => {
+      if (!banner._bestSellerRotationTimer) return;
+      const elapsed = performance.now() - cycleStartAt;
+      remainingMs = Math.max(180, remainingMs - elapsed);
+      stopRotation();
+      banner.classList.add("is-rotation-paused");
+    };
+
+    const resumeRotation = () => {
+      if (!canRotate()) return;
+      if (banner._bestSellerHovered || banner.contains(document.activeElement)) return;
+      if (banner._bestSellerRotationTimer) return;
+      scheduleStep(remainingMs);
+    };
+
+    const restartRotation = () => {
+      stopRotation();
+      remainingMs = ROTATION_MS;
+      restartProgressVisual();
+      if (!canRotate()) return;
+      if (banner._bestSellerHovered || banner.contains(document.activeElement)) {
+        banner.classList.add("is-rotation-paused");
+        return;
+      }
+      scheduleStep(ROTATION_MS);
+    };
+
+    const resetParallaxAndTilt = () => {
+      banner.classList.remove("is-pointer-active");
+      banner.style.setProperty("--bs-copy-y", "0px");
+      banner.style.setProperty("--bs-media-y", "0px");
+      banner.style.setProperty("--bs-tilt-x", "0deg");
+      banner.style.setProperty("--bs-tilt-y", "0deg");
+      banner.style.setProperty("--bs-shift-x", "0px");
+      banner.style.setProperty("--bs-shift-y", "0px");
+      banner.style.setProperty("--bs-glow-x", "14%");
+      banner.style.setProperty("--bs-glow-y", "18%");
+    };
+
+    const desktopMotionAllowed = () =>
+      !banner.hidden && esVistaInicioSinFiltros() && !reducedMotionQuery.matches && finePointerQuery.matches && window.innerWidth > 900;
+
+    if (!banner._bestSellerEffectsBound) {
+      banner._bestSellerHovered = false;
+      let scrollRafId = 0;
+      let pointerRafId = 0;
+      let pointerClientX = 0;
+      let pointerClientY = 0;
+
+      const updateScrollParallax = () => {
+        scrollRafId = 0;
+        if (!desktopMotionAllowed()) {
+          banner.style.setProperty("--bs-copy-y", "0px");
+          banner.style.setProperty("--bs-media-y", "0px");
+          return;
+        }
+        const rect = banner.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight) return;
+        const progress = Math.max(0, Math.min(1, (100 - rect.top) / Math.max(rect.height, 1)));
+        const copyY = (progress * 10).toFixed(2);
+        const mediaY = (progress * -12).toFixed(2);
+        banner.style.setProperty("--bs-copy-y", `${copyY}px`);
+        banner.style.setProperty("--bs-media-y", `${mediaY}px`);
+      };
+
+      const requestScrollParallax = () => {
+        if (!scrollRafId) scrollRafId = window.requestAnimationFrame(updateScrollParallax);
+      };
+
+      const applyPointerTilt = () => {
+        pointerRafId = 0;
+        if (!desktopMotionAllowed()) {
+          resetParallaxAndTilt();
+          return;
+        }
+        const rect = banner.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const nx = Math.max(-1, Math.min(1, ((pointerClientX - rect.left) / rect.width) * 2 - 1));
+        const ny = Math.max(-1, Math.min(1, ((pointerClientY - rect.top) / rect.height) * 2 - 1));
+        banner.classList.add("is-pointer-active");
+        banner.style.setProperty("--bs-tilt-x", `${(-ny * 2).toFixed(2)}deg`);
+        banner.style.setProperty("--bs-tilt-y", `${(nx * 2.2).toFixed(2)}deg`);
+        banner.style.setProperty("--bs-shift-x", `${(-nx * 6).toFixed(2)}px`);
+        banner.style.setProperty("--bs-shift-y", `${(-ny * 3).toFixed(2)}px`);
+        banner.style.setProperty("--bs-glow-x", `${(14 + nx * 10).toFixed(1)}%`);
+        banner.style.setProperty("--bs-glow-y", `${(18 + ny * 10).toFixed(1)}%`);
+      };
+
+      banner.addEventListener("pointermove", event => {
+        if (event.pointerType && event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+        if (!desktopMotionAllowed()) return;
+        pointerClientX = event.clientX;
+        pointerClientY = event.clientY;
+        if (!pointerRafId) pointerRafId = window.requestAnimationFrame(applyPointerTilt);
+      }, { passive: true });
+
+      banner.addEventListener("pointerleave", () => {
+        banner.classList.remove("is-pointer-active");
+        banner.style.setProperty("--bs-tilt-x", "0deg");
+        banner.style.setProperty("--bs-tilt-y", "0deg");
+        banner.style.setProperty("--bs-shift-x", "0px");
+        banner.style.setProperty("--bs-shift-y", "0px");
+        banner.style.setProperty("--bs-glow-x", "14%");
+        banner.style.setProperty("--bs-glow-y", "18%");
+      });
+
+      banner.addEventListener("mouseenter", () => {
+        banner._bestSellerHovered = true;
+        banner._pauseRotation?.();
+      });
+      banner.addEventListener("mouseleave", () => {
+        banner._bestSellerHovered = false;
+        banner._resumeRotation?.();
+      });
+      banner.addEventListener("focusin", () => banner._pauseRotation?.());
+      banner.addEventListener("focusout", event => {
+        if (!banner.contains(event.relatedTarget)) banner._resumeRotation?.();
+      });
+
+      window.addEventListener("scroll", requestScrollParallax, { passive: true });
+      window.addEventListener("resize", () => {
+        if (!desktopMotionAllowed()) resetParallaxAndTilt();
+        else requestScrollParallax();
+      }, { passive: true });
+      reducedMotionQuery.addEventListener?.("change", () => {
+        if (reducedMotionQuery.matches) {
+          resetParallaxAndTilt();
+          banner._stopRotation?.();
+          if (progressTrack) progressTrack.hidden = true;
+        } else {
+          banner._restartRotation?.();
+        }
+      });
+
+      banner._bestSellerEffectsBound = true;
+    }
+
+    banner._pauseRotation = pauseRotation;
+    banner._resumeRotation = resumeRotation;
+    banner._stopRotation = stopRotation;
+    banner._restartRotation = restartRotation;
 
     banner._syncVisibility = () => {
       const visible = esVistaInicioSinFiltros();
@@ -555,21 +722,16 @@
         restartRotation();
       } else {
         stopRotation();
+        resetParallaxAndTilt();
         try { video?.pause(); } catch (_) {}
       }
     };
-
-    if (!banner._bestSellerHoverBound) {
-      banner._bestSellerHovered = false;
-      banner.addEventListener("mouseenter", () => { banner._bestSellerHovered = true; });
-      banner.addEventListener("mouseleave", () => { banner._bestSellerHovered = false; });
-      banner._bestSellerHoverBound = true;
-    }
 
     const visible = esVistaInicioSinFiltros();
     banner.hidden = !visible;
     selectPeriod(activePeriod, { animate: false });
     if (visible) restartRotation();
+    else if (progressTrack) progressTrack.hidden = true;
   }
 
   function sincronizarBannerConFiltros() {

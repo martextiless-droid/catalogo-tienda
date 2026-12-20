@@ -104,10 +104,15 @@ src="https://www.facebook.com/tr?id=1328987255274375&ev=PageView&noscript=1"
           <span id="best-seller-units-note" class="best-seller-metric-label">unidades netas vendidas</span>
         </div>
       </div>
-      <div class="best-seller-periods" role="group" aria-label="Periodo de ventas">
-        <button type="button" data-best-seller-period="semana" aria-pressed="true">Semana</button>
-        <button type="button" data-best-seller-period="mes" aria-pressed="false">Mes</button>
-        <button type="button" data-best-seller-period="anio" aria-pressed="false">Año</button>
+      <div class="best-seller-periods-wrap">
+        <div class="best-seller-periods" role="group" aria-label="Periodo de ventas">
+          <button type="button" data-best-seller-period="semana" aria-pressed="true">Semana</button>
+          <button type="button" data-best-seller-period="mes" aria-pressed="false">Mes</button>
+          <button type="button" data-best-seller-period="anio" aria-pressed="false">Año</button>
+        </div>
+        <div class="best-seller-progress" aria-hidden="true">
+          <span id="best-seller-progress-bar" class="best-seller-progress-bar"></span>
+        </div>
       </div>
       <div class="best-seller-actions">
         <button id="best-seller-add" type="button" class="best-seller-btn-primary add-to-cart">Agregar al pedido</button>
@@ -115,10 +120,12 @@ src="https://www.facebook.com/tr?id=1328987255274375&ev=PageView&noscript=1"
       </div>
     </div>
     <a id="best-seller-media-link" class="best-seller-media" href="#catalogo" aria-label="Ver referencia destacada">
-      <img id="best-seller-image" class="best-seller-image" alt="" decoding="async">
-      <video id="best-seller-video" class="best-seller-video" autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>
-      <div id="best-seller-image-placeholder" class="best-seller-placeholder" hidden>
-        <span>MarTextiles</span>
+      <div class="best-seller-media-stage">
+        <img id="best-seller-image" class="best-seller-image" alt="" decoding="async">
+        <video id="best-seller-video" class="best-seller-video" autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>
+        <div id="best-seller-image-placeholder" class="best-seller-placeholder" hidden>
+          <span>MarTextiles</span>
+        </div>
       </div>
     </a>
   </div>

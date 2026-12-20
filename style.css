@@ -1409,8 +1409,17 @@ body.page-producto {
   margin: 0;
   padding-top: 15px;
   overflow: hidden;
+  --bs-copy-y: 0px;
+  --bs-media-y: 0px;
+  --bs-tilt-x: 0deg;
+  --bs-tilt-y: 0deg;
+  --bs-shift-x: 0px;
+  --bs-shift-y: 0px;
+  --bs-glow-x: 14%;
+  --bs-glow-y: 18%;
+  --bs-rotation-ms: 5000ms;
   background:
-    radial-gradient(640px 380px at 14% 18%, rgba(16, 185, 129, .14), transparent 72%),
+    radial-gradient(640px 380px at var(--bs-glow-x) var(--bs-glow-y), rgba(16, 185, 129, .15), transparent 72%),
     linear-gradient(90deg, #0b1222 0%, #0f172a 48%, #0f172a 100%);
   color: #f8fafc;
   border-bottom: 1px solid rgba(15, 23, 42, .16);
@@ -1438,12 +1447,14 @@ body.page-producto {
   justify-self: end;
   padding: clamp(32px, 4.5vw, 56px) clamp(22px, 4vw, 54px);
   box-sizing: border-box;
-  transition: opacity .26s ease, transform .26s ease;
+  transform: translate3d(0, var(--bs-copy-y), 0);
+  will-change: transform;
+  transition: opacity .26s ease, transform .22s cubic-bezier(.22, 1, .36, 1);
 }
 
 .best-seller-banner.is-switching .best-seller-copy {
   opacity: .55;
-  transform: translateY(2px);
+  transform: translate3d(0, calc(var(--bs-copy-y) + 2px), 0);
 }
 
 .best-seller-badge {
@@ -1556,11 +1567,18 @@ body.page-producto {
   font-weight: 500;
 }
 
+.best-seller-periods-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 22px;
+}
+
 .best-seller-periods {
   display: inline-grid;
   grid-template-columns: repeat(3, minmax(84px, 1fr));
   gap: 4px;
-  margin-top: 22px;
+  margin-top: 0;
   padding: 3px;
   border: 1px solid rgba(255, 255, 255, .06);
   border-radius: 10px;
@@ -1578,19 +1596,60 @@ body.page-producto {
   font-size: .88rem;
   font-weight: 650;
   cursor: pointer;
-  transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
+  transition: background-color .14s ease, color .14s ease, box-shadow .16s ease, transform .1s ease;
 }
 
 .best-seller-periods button:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .09);
   color: #ffffff;
+}
+
+.best-seller-periods button:active:not(:disabled) {
+  transform: scale(.96);
 }
 
 .best-seller-periods button[aria-pressed="true"] {
   background: #ffffff;
   color: #0f172a;
   font-weight: 750;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .28), 0 0 0 1px rgba(52, 211, 153, .24);
+}
+
+.best-seller-progress {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .09);
+  overflow: hidden;
+}
+
+.best-seller-progress[hidden] {
+  display: none !important;
+}
+
+.best-seller-progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(52, 211, 153, .55), #34d399);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.best-seller-progress-bar.is-running {
+  animation: bestSellerProgress var(--bs-rotation-ms, 5000ms) linear forwards;
+}
+
+.best-seller-banner.is-rotation-paused .best-seller-progress-bar.is-running {
+  animation-play-state: paused;
+}
+
+@keyframes bestSellerProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 .best-seller-periods button:focus-visible {
@@ -1626,7 +1685,7 @@ body.page-producto {
   text-decoration: none;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease, box-shadow .18s ease;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .12s cubic-bezier(.22, 1, .36, 1), box-shadow .16s ease;
 }
 
 .best-seller-btn-primary {
@@ -1643,6 +1702,11 @@ body.page-producto {
   box-shadow: 0 10px 24px rgba(16, 185, 129, .34);
 }
 
+.best-seller-btn-primary:active {
+  transform: translateY(0) scale(.975);
+  box-shadow: 0 3px 12px rgba(4, 120, 87, .3);
+}
+
 .best-seller-btn-secondary {
   border: 1px solid rgba(255, 255, 255, .12);
   background: transparent;
@@ -1656,13 +1720,18 @@ body.page-producto {
   color: #ffffff;
 }
 
+.best-seller-btn-secondary:active {
+  transform: scale(.975);
+  background: rgba(255, 255, 255, .1);
+}
+
 .best-seller-btn-secondary span {
   display: inline-block;
-  transition: transform .18s ease;
+  transition: transform .14s ease;
 }
 
 .best-seller-btn-secondary:hover span {
-  transform: translateX(3px);
+  transform: translateX(4px);
 }
 
 .best-seller-btn-primary:focus-visible,
@@ -1682,6 +1751,24 @@ body.page-producto {
   background: #0b1222;
   text-decoration: none;
   isolation: isolate;
+  perspective: 1100px;
+}
+
+.best-seller-media-stage {
+  position: absolute;
+  inset: -4px -12px -18px -12px;
+  z-index: 1;
+  transform-style: preserve-3d;
+  transform:
+    translate3d(var(--bs-shift-x), calc(var(--bs-media-y) + var(--bs-shift-y)), 0)
+    rotateX(var(--bs-tilt-x))
+    rotateY(var(--bs-tilt-y));
+  will-change: transform;
+  transition: transform .42s cubic-bezier(.22, 1, .36, 1);
+}
+
+.best-seller-banner.is-pointer-active .best-seller-media-stage {
+  transition: transform .12s ease-out;
 }
 
 .best-seller-media::after {
@@ -1810,11 +1897,22 @@ body.page-producto {
   .best-seller-metric + .best-seller-metric {
     padding-left: 20px;
   }
-  .best-seller-periods {
-    display: grid;
+  .best-seller-periods-wrap {
     width: 100%;
     max-width: 340px;
     margin-top: 16px;
+  }
+  .best-seller-periods {
+    display: grid;
+    width: 100%;
+    margin-top: 0;
+  }
+  .best-seller-media-stage {
+    inset: 0;
+    transform: none !important;
+  }
+  .best-seller-copy {
+    transform: none !important;
   }
   .best-seller-actions {
     width: 100%;
@@ -1848,6 +1946,7 @@ body.page-producto {
 
 @media (prefers-reduced-motion: reduce) {
   .best-seller-copy,
+  .best-seller-media-stage,
   .best-seller-image,
   .best-seller-video,
   .best-seller-periods button,
@@ -1856,10 +1955,21 @@ body.page-producto {
   .best-seller-btn-secondary span {
     transition: none;
   }
-  .best-seller-image.is-ken-burns {
+  .best-seller-copy,
+  .best-seller-media-stage {
+    transform: none !important;
+  }
+  .best-seller-image.is-ken-burns,
+  .best-seller-progress-bar.is-running {
     animation: none;
   }
+  .best-seller-progress {
+    display: none;
+  }
   .best-seller-btn-primary:hover,
+  .best-seller-btn-primary:active,
+  .best-seller-btn-secondary:active,
+  .best-seller-periods button:active,
   .best-seller-btn-secondary:hover span {
     transform: none;
   }
