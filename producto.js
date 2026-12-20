@@ -113,16 +113,43 @@ if (waBtn && typeof fbq === 'function') {
       document.getElementById("product-name").textContent = producto.nombre;
 
       // Preparar botón para agregar esta referencia al carrito
+      const porDocena = Boolean(producto.venta_por_docena) || Number(producto.multiplo_venta) === 12;
+      const multiplo = porDocena ? 12 : Math.max(1, Math.round(Number(producto.multiplo_venta) || 1));
+      const avisoDocena = document.getElementById("product-sale-mode");
+      if (avisoDocena) {
+        avisoDocena.hidden = !porDocena;
+        if (porDocena) {
+          avisoDocena.innerHTML = `<strong>Venta exclusiva por docena (paquetes de ${multiplo} unidades)</strong><span>El precio corresponde a cada unidad dentro del paquete de ${multiplo}. Las cantidades se agregan en múltiplos de ${multiplo}.</span>`;
+        }
+      }
+      const tiersNormalizados = (producto.precios || []).map(precio => {
+        const quantity = Number(precio.cantidad) || 0;
+        const total = parseCOP(precio.valor);
+        const unit = parseCOP(precio.Unidad || precio.unidad);
+        return { cantidad_minima: quantity, precio_unitario: unit || (quantity ? Math.round(total / quantity) : 0) };
+      }).filter(precio => precio.cantidad_minima > 0 && precio.precio_unitario > 0 && (!porDocena || precio.cantidad_minima >= multiplo));
+
+      const qtyInput = document.getElementById("product-qty");
+      if (qtyInput && porDocena) {
+        qtyInput.min = String(multiplo);
+        qtyInput.step = String(multiplo);
+        qtyInput.value = String(multiplo);
+        qtyInput.addEventListener("change", () => {
+          const v = Math.max(1, Math.round(Number(qtyInput.value) || multiplo));
+          qtyInput.value = String(Math.max(multiplo, Math.ceil(v / multiplo) * multiplo));
+        });
+      }
+
       const addCartBtn = document.getElementById("add-product-to-cart");
       if (addCartBtn) {
         addCartBtn.dataset.id = String(producto.id);
         addCartBtn.dataset.name = producto.nombre || `Ref ${producto.id}`;
-        addCartBtn.dataset.prices = JSON.stringify((producto.precios || []).map(precio => {
-          const quantity = Number(precio.cantidad) || 0;
-          const total = parseCOP(precio.valor);
-          const unit = parseCOP(precio.Unidad || precio.unidad);
-          return { cantidad_minima: quantity, precio_unitario: unit || (quantity ? Math.round(total / quantity) : 0) };
-        }).filter(precio => precio.cantidad_minima > 0 && precio.precio_unitario > 0));
+        addCartBtn.dataset.prices = JSON.stringify(tiersNormalizados);
+        if (porDocena) {
+          addCartBtn.dataset.ventaPorDocena = "true";
+          addCartBtn.dataset.multiploVenta = String(multiplo);
+          addCartBtn.textContent = "Agregar docena(s) al carrito 🛒";
+        }
         addCartBtn.disabled = false;
       }
       window.renderizarDescripcion(

@@ -15,9 +15,88 @@
   const selectorImagenes = document.getElementById("imagenes");
   const previsualizacion = document.getElementById("imagenes-preview");
   const resultado = document.getElementById("resultado");
+  const checkVentaDocena = document.getElementById("venta-por-docena");
+  const inputMultiplo = document.getElementById("multiplo-venta");
+  const modalidadBox = document.getElementById("modalidad-venta-box");
+  const ayudaModalidad = document.getElementById("ayuda-modalidad-venta");
+  const tramoPrecio1 = document.getElementById("tramo-precio1");
+  const tramoPrecio6 = document.getElementById("tramo-precio6");
+  const inputPrecio1 = document.getElementById("precio1");
+  const inputPrecio6 = document.getElementById("precio6");
+  const inputPrecio12 = document.getElementById("precio12");
+  const inputPrecio120 = document.getElementById("precio120");
+  const previewPrecio12 = document.getElementById("preview-precio12");
+  const previewPrecio120 = document.getElementById("preview-precio120");
   const cacheProductos = new Map();
   let productoEditandoId = null;
   let urlsTemporales = [];
+  let soportaColumnasDocena = true;
+
+  function esErrorColumnaDocena(error) {
+    const msg = String(error?.message || error?.details || "").toLowerCase();
+    return error?.code === "42703" || error?.code === "PGRST204" || msg.includes("venta_por_docena") || msg.includes("multiplo_venta");
+  }
+
+  function esVentaPorDocena(producto) {
+    return Boolean(producto?.venta_por_docena) || Number(producto?.multiplo_venta) === 12;
+  }
+
+  function multiploDeProducto(producto) {
+    if (esVentaPorDocena(producto)) return 12;
+    const multiplo = Math.round(Number(producto?.multiplo_venta) || 1);
+    return multiplo >= 1 ? multiplo : 1;
+  }
+
+  function formatearCOP(valor) {
+    return `$${Math.round(Number(valor) || 0).toLocaleString("es-CO")}`;
+  }
+
+  function actualizarPreviewsDocena() {
+    const porDocena = Boolean(checkVentaDocena?.checked);
+    if (!previewPrecio12 || !previewPrecio120) return;
+    previewPrecio12.hidden = !porDocena;
+    previewPrecio120.hidden = !porDocena;
+    if (!porDocena) return;
+    const p12 = Number(inputPrecio12?.value);
+    const p120 = Number(inputPrecio120?.value);
+    previewPrecio12.textContent = p12 > 0
+      ? `Precio por unidad en paquete de 12 · Total docena (12 u): ${formatearCOP(p12 * 12)}`
+      : "Ingresa el precio por unidad dentro del paquete de 12 (1 docena).";
+    previewPrecio120.textContent = p120 > 0
+      ? `Precio por unidad desde 10 docenas (120 u) · Total por docena (12 u): ${formatearCOP(p120 * 12)}`
+      : "Ingresa el precio por unidad al llevar 10 docenas o más (120 u).";
+  }
+
+  function actualizarModalidadVenta() {
+    const porDocena = Boolean(checkVentaDocena?.checked);
+    if (inputMultiplo) inputMultiplo.value = porDocena ? "12" : "1";
+    modalidadBox?.classList.toggle("is-dozen", porDocena);
+    if (ayudaModalidad) {
+      ayudaModalidad.textContent = porDocena
+        ? "Venta exclusiva por docena (múltiplos de 12). Los tramos de 1 y 6 unidades no aplican. Ingresa el precio por unidad dentro del paquete de 12; debajo verás el total de la docena."
+        : "Modalidad estándar: tramos de 1, 6, 12 y 120 unidades. Los precios se registran por unidad.";
+    }
+    for (const [contenedor, input, obligatorioNormal] of [
+      [tramoPrecio1, inputPrecio1, false],
+      [tramoPrecio6, inputPrecio6, true]
+    ]) {
+      if (!contenedor || !input) continue;
+      contenedor.classList.toggle("is-disabled", porDocena);
+      const badge = contenedor.querySelector(".tier-badge");
+      if (badge) badge.hidden = !porDocena;
+      input.disabled = porDocena;
+      input.required = porDocena ? false : obligatorioNormal;
+    }
+    const label12 = document.getElementById("label-precio12");
+    const label120 = document.getElementById("label-precio120");
+    if (label12?.firstChild?.nodeType === Node.TEXT_NODE) {
+      label12.firstChild.textContent = porDocena ? "Precio por unidad — Desde 12 unidades (1 docena)" : "Desde 12 unidades";
+    }
+    if (label120?.firstChild?.nodeType === Node.TEXT_NODE) {
+      label120.firstChild.textContent = porDocena ? "Precio por unidad — Desde 120 unidades (10 docenas)" : "Desde 120 unidades";
+    }
+    actualizarPreviewsDocena();
+  }
 
   function mostrarEstado(mensaje, tipo = "info") {
     resultado.textContent = mensaje;
@@ -78,12 +157,19 @@
     const estado = document.createElement("span");
     estado.className = `product-status${producto.publicado ? "" : " draft"}`;
     estado.textContent = producto.publicado ? "Publicado" : "Oculto del catálogo";
+    const badges = [estado];
+    if (esVentaPorDocena(producto)) {
+      const docenaBadge = document.createElement("span");
+      docenaBadge.className = "product-status dozen";
+      docenaBadge.textContent = `Solo por docena (×${multiploDeProducto(producto)})`;
+      badges.push(docenaBadge);
+    }
     const botonPublicacion = document.createElement("button");
     botonPublicacion.type = "button";
     botonPublicacion.className = "secondary";
     botonPublicacion.textContent = producto.publicado ? "Ocultar del catálogo" : "Publicar en el catálogo";
     botonPublicacion.addEventListener("click", alternarPublicacion);
-    info.append(nombre, referencia, estado, botonPublicacion);
+    info.append(nombre, referencia, ...badges, botonPublicacion);
     productoSeleccionado.appendChild(info);
   }
 
@@ -144,13 +230,16 @@
   }
 
   function nivelesPreciosDelFormulario() {
+    const porDocena = Boolean(checkVentaDocena?.checked);
     const niveles = [
-      { cantidad_minima: 6, precio_unitario: Number(document.getElementById("precio6").value) },
-      { cantidad_minima: 12, precio_unitario: Number(document.getElementById("precio12").value) },
-      { cantidad_minima: 120, precio_unitario: Number(document.getElementById("precio120").value) }
+      { cantidad_minima: 12, precio_unitario: Number(inputPrecio12.value) },
+      { cantidad_minima: 120, precio_unitario: Number(inputPrecio120.value) }
     ];
-    const precioIndividual = Number(document.getElementById("precio1").value);
-    if (precioIndividual > 0) niveles.unshift({ cantidad_minima: 1, precio_unitario: precioIndividual });
+    if (!porDocena) {
+      niveles.unshift({ cantidad_minima: 6, precio_unitario: Number(inputPrecio6.value) });
+      const precioIndividual = Number(inputPrecio1.value);
+      if (precioIndividual > 0) niveles.unshift({ cantidad_minima: 1, precio_unitario: precioIndividual });
+    }
     return niveles;
   }
 
@@ -166,19 +255,31 @@
 
   async function cargarProductos(seleccionarId = "") {
     mostrarEstado("Cargando productos...");
-    const { data: productos, error } = await supabaseClient
+    let consulta = await supabaseClient
       .from("productos")
-      .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado")
+      .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado, venta_por_docena, multiplo_venta")
       .eq("eliminado", false)
       .order("id", { ascending: true });
-    if (error) throw error;
+    if (consulta.error && esErrorColumnaDocena(consulta.error)) {
+      soportaColumnasDocena = false;
+      consulta = await supabaseClient
+        .from("productos")
+        .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado")
+        .eq("eliminado", false)
+        .order("id", { ascending: true });
+    } else if (!consulta.error) {
+      soportaColumnasDocena = true;
+    }
+    if (consulta.error) throw consulta.error;
+    const productos = consulta.data;
 
     cacheProductos.clear();
     selectorProducto.replaceChildren(new Option("Seleccionar referencia", ""));
     for (const producto of productos || []) {
       cacheProductos.set(String(producto.id), producto);
       const estadoPublicacion = producto.publicado ? "Publicado" : "Borrador";
-      selectorProducto.add(new Option(`${producto.referencia || `ID ${producto.id}`} — ${producto.nombre} (${estadoPublicacion})`, producto.id));
+      const sufijoDocena = esVentaPorDocena(producto) ? " · Solo docena ×12" : "";
+      selectorProducto.add(new Option(`${producto.referencia || `ID ${producto.id}`} — ${producto.nombre} (${estadoPublicacion}${sufijoDocena})`, producto.id));
     }
     if (seleccionarId) selectorProducto.value = String(seleccionarId);
     mostrarProductoSeleccionado();
@@ -326,10 +427,14 @@
       establecerValor("categoria", producto.categoria);
       establecerValor("subcategoria", producto.subcategoria);
       establecerValor("descripcion", producto.descripcion);
-      establecerValor("precio1", precios.find(item => Number(item.cantidad_minima) === 1)?.precio_unitario);
-      establecerValor("precio6", precios.find(item => Number(item.cantidad_minima) === 6)?.precio_unitario);
+      const porDocena = esVentaPorDocena(producto);
+      if (checkVentaDocena) checkVentaDocena.checked = porDocena;
+      if (inputMultiplo) inputMultiplo.value = String(multiploDeProducto(producto));
+      establecerValor("precio1", porDocena ? "" : precios.find(item => Number(item.cantidad_minima) === 1)?.precio_unitario);
+      establecerValor("precio6", porDocena ? "" : precios.find(item => Number(item.cantidad_minima) === 6)?.precio_unitario);
       establecerValor("precio12", precios.find(item => Number(item.cantidad_minima) === 12)?.precio_unitario);
       establecerValor("precio120", precios.find(item => Number(item.cantidad_minima) === 120)?.precio_unitario);
+      actualizarModalidadVenta();
       selectorImagenes.required = false;
       document.getElementById("form-title").textContent = `Editar ${producto.referencia || `producto ${producto.id}`}`;
       document.getElementById("guardar-producto").textContent = "Guardar cambios";
@@ -345,6 +450,9 @@
   function cancelarEdicion() {
     productoEditandoId = null;
     formulario.reset();
+    if (checkVentaDocena) checkVentaDocena.checked = false;
+    if (inputMultiplo) inputMultiplo.value = "1";
+    actualizarModalidadVenta();
     selectorImagenes.required = true;
     document.getElementById("form-title").textContent = "Nuevo producto";
     document.getElementById("guardar-producto").textContent = "Guardar producto";
@@ -389,12 +497,17 @@
     return urls;
   }
 
-  async function guardarPrecios(productoId, niveles) {
+  async function guardarPrecios(productoId, niveles, ventaPorDocena = false) {
     const existentes = await cargarPrecios(productoId);
-    const precioIndividualExistente = existentes.find(item => Number(item.cantidad_minima) === 1);
-    const precioIndividual = niveles.find(item => item.cantidad_minima === 1);
-    if (!precioIndividual && precioIndividualExistente) {
-      const { error } = await supabaseClient.from("precios").delete().eq("id", precioIndividualExistente.id);
+    const cantidadesVigentes = new Set(niveles.map(item => Number(item.cantidad_minima)));
+    const obsoletos = existentes.filter(item => {
+      const cantidad = Number(item.cantidad_minima);
+      if (ventaPorDocena && cantidad < 12) return true;
+      if (!ventaPorDocena && cantidad === 1 && !cantidadesVigentes.has(1)) return true;
+      return false;
+    });
+    for (const obsoleto of obsoletos) {
+      const { error } = await supabaseClient.from("precios").delete().eq("id", obsoleto.id);
       if (error) throw error;
     }
     for (const nivel of niveles) {
@@ -441,6 +554,13 @@
       return;
     }
 
+    const ventaPorDocena = Boolean(checkVentaDocena?.checked);
+    const multiploVenta = ventaPorDocena ? 12 : 1;
+    if (ventaPorDocena && !soportaColumnasDocena) {
+      mostrarEstado("Primero ejecuta la migración supabase-migration-venta-docena.sql en Supabase para habilitar la venta exclusiva por docena.", "error");
+      return;
+    }
+
     const payload = {
       referencia: document.getElementById("referencia").value.trim(),
       nombre: document.getElementById("nombre").value.trim(),
@@ -448,7 +568,15 @@
       subcategoria: document.getElementById("subcategoria").value || null,
       descripcion: document.getElementById("descripcion").value.trim()
     };
+    if (soportaColumnasDocena) {
+      payload.venta_por_docena = ventaPorDocena;
+      payload.multiplo_venta = multiploVenta;
+    }
     const niveles = nivelesPreciosDelFormulario();
+    if (ventaPorDocena && niveles.some(n => !(n.precio_unitario > 0))) {
+      mostrarEstado("Ingresa precios válidos por unidad para 12 unidades (1 docena) y 120 unidades (10 docenas).", "error");
+      return;
+    }
     const anterior = productoEditandoId ? cacheProductos.get(String(productoEditandoId)) : null;
     let imagenesNuevas = [];
     let productoCreado = false;
@@ -470,7 +598,7 @@
           .single();
         if (error) throw error;
         productoActualizado = true;
-        await guardarPrecios(producto.id, niveles);
+        await guardarPrecios(producto.id, niveles, ventaPorDocena);
         let errorRetiro = null;
         if (imagenesNuevas.length) errorRetiro = await retirarImagenes(imagenesDe(anterior));
         const idGuardado = producto.id;
@@ -488,7 +616,7 @@
           .single();
         if (error) throw error;
         productoCreado = true;
-        await guardarPrecios(producto.id, niveles);
+        await guardarPrecios(producto.id, niveles, ventaPorDocena);
         cancelarEdicion();
         await cargarProductos(producto.id);
         await mostrarGuardado(producto, imagenesNuevas);
@@ -548,8 +676,12 @@
     mostrarProductoSeleccionado();
   });
   selectorCategoria.addEventListener("change", crearCategoriaDesdeSelector);
+  checkVentaDocena?.addEventListener("change", actualizarModalidadVenta);
+  inputPrecio12?.addEventListener("input", actualizarPreviewsDocena);
+  inputPrecio120?.addEventListener("input", actualizarPreviewsDocena);
   document.getElementById("cancelar-edicion").addEventListener("click", cancelarEdicion);
   formulario.addEventListener("submit", guardarProducto);
+  actualizarModalidadVenta();
 
   document.querySelectorAll("[data-password-toggle]").forEach(button => button.addEventListener("click", () => {
     const input = document.getElementById(button.dataset.passwordToggle);

@@ -47,6 +47,21 @@
     .product-meta { color:var(--muted); font-size:.88rem; }
     .product-status { display:inline-block; margin-top:.2rem; padding:.1rem .5rem; border-radius:99px; background:#e7f4ed; color:#286745; font-size:.76rem; }
     .product-status.draft { background:#f2f0e9; color:#73633b; }
+    .product-status.dozen { background:#e6f0fb; color:#1d4ed8; margin-left:.35rem; }
+    .sale-mode-box { max-width:620px; margin:1rem 0; padding:.9rem 1rem; border:1px solid var(--line); border-radius:10px; background:#f7faf8; }
+    .sale-mode-box.is-dozen { border-color:#93c5fd; background:#eff6ff; }
+    .checkbox-label { display:flex; align-items:flex-start; gap:.6rem; margin:0; cursor:pointer; }
+    .checkbox-label input[type="checkbox"] { width:18px; height:18px; margin:.18rem 0 0; flex:0 0 18px; accent-color:var(--brand); }
+    .sale-mode-grid { display:grid; grid-template-columns:180px minmax(0,1fr); gap:.75rem; align-items:end; margin-top:.75rem; }
+    .sale-mode-grid label { margin:0; font-size:.9rem; }
+    .sale-mode-grid input { max-width:160px; }
+    .price-tier { max-width:620px; transition:opacity .18s ease; }
+    .price-tier.is-disabled { opacity:.52; }
+    .price-tier.is-disabled input { background:#f1f4f2; color:var(--muted); cursor:not-allowed; }
+    .tier-badge { display:inline-block; margin-left:.4rem; padding:.08rem .45rem; border-radius:99px; background:#eef2f0; color:#5a6762; font-size:.75rem; font-weight:600; vertical-align:middle; }
+    .tier-badge[hidden] { display:none; }
+    .dozen-preview { margin:-.45rem 0 .85rem; color:#176b55; font-size:.86rem; font-weight:600; }
+    .dozen-preview[hidden] { display:none; }
     .product-actions { display:flex; gap:.5rem; }
     #resultado { margin:1rem 0; padding:.8rem 1rem; border-radius:8px; background:#edf3f0; }
     #resultado[data-tipo="error"] { background:#fff0ee; color:#922e26; }
@@ -109,12 +124,34 @@
         </select>
       </label>
       <label>Descripción<textarea id="descripcion" rows="5"></textarea></label>
-      <h3>Precios</h3>
-      <label>Precio para 1 unidad<input type="number" id="precio1" min="0" placeholder="Opcional"></label>
-      <p class="nota">Este precio se aplica desde 1 unidad. Si lo dejas vacío, se usará la primera tarifa por cantidad registrada.</p>
-      <label>Desde 6 unidades<input type="number" id="precio6" min="0" required></label>
-      <label>Desde 12 unidades<input type="number" id="precio12" min="0" required></label>
-      <label>Desde 120 unidades<input type="number" id="precio120" min="0" required></label>
+      <h3>Modalidad de venta y precios</h3>
+      <div id="modalidad-venta-box" class="sale-mode-box">
+        <label class="checkbox-label">
+          <input type="checkbox" id="venta-por-docena">
+          <span>Venta exclusiva por docena (paquetes de 12 unidades)</span>
+        </label>
+        <div class="sale-mode-grid">
+          <label for="multiplo-venta">Múltiplo de venta
+            <input type="number" id="multiplo-venta" min="1" step="1" value="1" readonly>
+          </label>
+          <p id="ayuda-modalidad-venta" class="nota" style="margin:0;">Modalidad estándar: tramos de 1, 6, 12 y 120 unidades. Los precios se registran por unidad.</p>
+        </div>
+      </div>
+      <div id="tramo-precio1" class="price-tier">
+        <label>Precio para 1 unidad <span class="tier-badge" hidden>No aplica (venta por docena)</span><input type="number" id="precio1" min="0" placeholder="Opcional"></label>
+        <p id="nota-precio1" class="nota">Este precio se aplica desde 1 unidad. Si lo dejas vacío, se usará la primera tarifa por cantidad registrada.</p>
+      </div>
+      <div id="tramo-precio6" class="price-tier">
+        <label>Desde 6 unidades <span class="tier-badge" hidden>No aplica (venta por docena)</span><input type="number" id="precio6" min="0" required></label>
+      </div>
+      <div id="tramo-precio12" class="price-tier">
+        <label id="label-precio12">Desde 12 unidades<input type="number" id="precio12" min="0" required></label>
+        <p id="preview-precio12" class="dozen-preview" hidden></p>
+      </div>
+      <div id="tramo-precio120" class="price-tier">
+        <label id="label-precio120">Desde 120 unidades<input type="number" id="precio120" min="0" required></label>
+        <p id="preview-precio120" class="dozen-preview" hidden></p>
+      </div>
       <label>Imágenes del producto<input type="file" id="imagenes" accept="image/*" multiple></label>
       <p id="ayuda-imagenes" class="nota">Selecciona imágenes para reemplazar la galería; si no seleccionas ninguna, se conservan las actuales.</p>
       <div id="imagenes-preview" aria-live="polite"></div>

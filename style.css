@@ -1864,3 +1864,59 @@ body.page-producto {
     transform: none;
   }
 }
+
+/* ==========================================================
+   Referencias de venta exclusiva por docena (múltiplos de 12)
+   ========================================================== */
+.product-dozen-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, .88);
+  color: #f8fafc;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  line-height: 1.2;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .22);
+}
+
+.product-dozen-notice {
+  display: grid;
+  gap: 3px;
+  margin: 14px 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #bfdbfe;
+  border-left: 4px solid #1d4ed8;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: .92rem;
+  line-height: 1.45;
+}
+.product-dozen-notice[hidden] { display: none !important; }
+.product-dozen-notice strong { font-size: .95rem; color: #0f172a; }
+
+.product-qty-hint {
+  margin: 8px 0 0;
+  color: #047857;
+  font-size: .88rem;
+  font-weight: 650;
+}
+.product-qty-hint[hidden] { display: none !important; }
+
+.cart-item-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: .72rem;
+  font-weight: 700;
+  vertical-align: middle;
+}

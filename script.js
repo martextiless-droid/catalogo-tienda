@@ -19,25 +19,45 @@
     renderCart();
   }).catch(() => {});
 
+  function normalizarMultiplo(valor, ventaPorDocena = false) {
+    if (ventaPorDocena) return 12;
+    const multiplo = Math.round(Number(valor) || 1);
+    return multiplo >= 1 ? multiplo : 1;
+  }
+  function esItemPorDocena(item) {
+    return Boolean(item?.ventaPorDocena) || Number(item?.multiploVenta) === 12;
+  }
+  function normalizarCantidad(cantidad, multiplo = 1) {
+    const step = Math.max(1, Math.round(Number(multiplo) || 1));
+    const parsed = Math.max(1, parseInt(cantidad, 10) || step);
+    if (step <= 1) return parsed;
+    return Math.max(step, Math.ceil(parsed / step) * step);
+  }
   function parseCOP(value) {
     if (typeof value === "number") return Math.round(value);
     const parsed = Number(String(value || "").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", "."));
     return Number.isFinite(parsed) ? Math.round(parsed) : 0;
   }
-  function normalizePrices(prices) {
-    return (Array.isArray(prices) ? prices : []).map(price => ({
+  function normalizePrices(prices, multiplo = 1) {
+    const valid = (Array.isArray(prices) ? prices : []).map(price => ({
       cantidad_minima: Number(price.cantidad_minima ?? price.cantidad) || 0,
       precio_unitario: parseCOP(price.precio_unitario ?? price.unidad ?? price.Unidad)
     })).filter(price => price.cantidad_minima > 0 && price.precio_unitario > 0)
       .sort((a, b) => a.cantidad_minima - b.cantidad_minima);
+    if (multiplo > 1) {
+      const filtered = valid.filter(price => price.cantidad_minima >= multiplo);
+      return filtered.length ? filtered : valid;
+    }
+    return valid;
   }
   function precioDe(item) {
-    const storedPrices = normalizePrices(item.prices);
+    const multiplo = normalizarMultiplo(item.multiploVenta, esItemPorDocena(item));
+    const storedPrices = normalizePrices(item.prices, multiplo);
     const legacyId = String(item.id || "").replace(/^supabase-/, "");
     const tiers = storedPrices.length || String(item.id || "").startsWith("supabase-")
       ? storedPrices
-      : (legacyPrices.get(legacyId) || []);
-    const qty = Number(item.quantity) || 0;
+      : normalizePrices(legacyPrices.get(legacyId) || [], multiplo);
+    const qty = normalizarCantidad(item.quantity, multiplo);
     const aplicable = tiers.filter(tier => tier.cantidad_minima <= qty).at(-1);
     if (aplicable) return { ...aplicable, esEstimado: false };
     return tiers[0] ? { ...tiers[0], esEstimado: true } : null;
@@ -47,7 +67,17 @@
   function loadCart() {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-      return Array.isArray(data) ? data : [];
+      if (!Array.isArray(data)) return [];
+      return data.map(item => {
+        const ventaPorDocena = esItemPorDocena(item);
+        const multiploVenta = normalizarMultiplo(item.multiploVenta, ventaPorDocena);
+        return {
+          ...item,
+          ventaPorDocena,
+          multiploVenta,
+          quantity: normalizarCantidad(item.quantity, multiploVenta)
+        };
+      });
     } catch (_) { return []; }
   }
   function saveCart(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(cart)); }
@@ -66,27 +96,45 @@
     } catch (_) { return ""; }
   }
   function addToCart(item){
-    const id=String(item.id), qty=Math.max(1,parseInt(item.quantity,10)||1);
-    const prices = normalizePrices(item.prices);
+    const id=String(item.id);
+    const ventaPorDocena=esItemPorDocena(item);
+    const multiploVenta=normalizarMultiplo(item.multiploVenta,ventaPorDocena);
+    const qty=normalizarCantidad(item.quantity??multiploVenta,multiploVenta);
+    const prices = normalizePrices(item.prices, multiploVenta);
     const existing=cart.find(x=>String(x.id)===id);
-    if(existing){ existing.quantity+=qty; if(item.image)existing.image=item.image; if(prices.length)existing.prices=prices; }
-    else cart.push({id,name:item.name,quantity:qty,image:item.image||"",prices});
+    if(existing){
+      existing.ventaPorDocena=ventaPorDocena||esItemPorDocena(existing);
+      existing.multiploVenta=normalizarMultiplo(existing.ventaPorDocena?12:Math.max(multiploVenta,Number(existing.multiploVenta)||1),existing.ventaPorDocena);
+      existing.quantity=normalizarCantidad((Number(existing.quantity)||0)+qty,existing.multiploVenta);
+      if(item.image)existing.image=item.image;
+      if(prices.length)existing.prices=normalizePrices(prices,existing.multiploVenta);
+    } else {
+      cart.push({id,name:item.name,quantity:qty,image:item.image||"",prices,ventaPorDocena,multiploVenta});
+    }
     saveCart(); renderCart(); openCart(); animateCartFeedback();
   }
-  function actualizarPreciosProducto(id, prices){
-    const normalized=normalizePrices(prices);
-    if(!normalized.length)return;
+  function actualizarPreciosProducto(id, prices, meta = {}){
     const item=cart.find(row=>String(row.id)===`supabase-${id}`);
     if(!item)return;
-    item.prices=normalized;
+    const hasMeta = meta && (typeof meta.ventaPorDocena === "boolean" || Number(meta.multiploVenta) >= 1);
+    if(hasMeta){
+      item.ventaPorDocena=Boolean(meta.ventaPorDocena)||Number(meta.multiploVenta)===12;
+      item.multiploVenta=normalizarMultiplo(meta.multiploVenta,item.ventaPorDocena);
+      item.quantity=normalizarCantidad(item.quantity,item.multiploVenta);
+    }
+    const multiplo = normalizarMultiplo(item.multiploVenta, esItemPorDocena(item));
+    const normalized=normalizePrices(prices, multiplo);
+    if(normalized.length)item.prices=normalized;
     saveCart();
     renderCart();
   }
   window.MartexCart={setProductPrices:actualizarPreciosProducto};
   function changeQty(id,delta){
     const item=cart.find(x=>String(x.id)===String(id)); if(!item)return;
-    item.quantity+=delta;
-    if(item.quantity<=0) cart=cart.filter(x=>String(x.id)!==String(id));
+    const step=normalizarMultiplo(item.multiploVenta,esItemPorDocena(item));
+    const nextQty=(Number(item.quantity)||0)+(delta*step);
+    if(nextQty<=0) cart=cart.filter(x=>String(x.id)!==String(id));
+    else item.quantity=normalizarCantidad(nextQty,step);
     saveCart(); renderCart();
   }
   function removeItem(id){ cart=cart.filter(x=>String(x.id)!==String(id)); saveCart(); renderCart(); }
@@ -95,13 +143,20 @@
     let text="Hola, quiero cotizar estos productos:\n\n";
     let subtotal=0, pendientes=0;
     cart.forEach(item=>{
-      const tier=precioDe(item);
+      const porDocena=esItemPorDocena(item);
+      const multiplo=normalizarMultiplo(item.multiploVenta,porDocena);
+      const qty=normalizarCantidad(item.quantity,multiplo);
+      const itemNorm={...item,quantity:qty,ventaPorDocena:porDocena,multiploVenta:multiplo};
+      const tier=precioDe(itemNorm);
+      const docenas=porDocena?qty/multiplo:0;
+      const etiquetaDocena=porDocena?`${docenas} ${docenas===1?"docena":"docenas"} · `:"";
       if(tier){
-        const lineTotal=tier.precio_unitario*item.quantity; subtotal+=lineTotal;
-        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} unidades${tier.esEstimado?` (estimado con tarifa desde ${tier.cantidad_minima})`:` (tarifa desde ${tier.cantidad_minima})`} — ${money(tier.precio_unitario)} c/u — ${money(lineTotal)}\n`;
+        const lineTotal=tier.precio_unitario*qty; subtotal+=lineTotal;
+        const extraDocena=porDocena?` (${money(tier.precio_unitario*multiplo)}/docena)`:"";
+        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${qty} unidades (${etiquetaDocena}${tier.esEstimado?`estimado con tarifa desde ${tier.cantidad_minima}`:`tarifa desde ${tier.cantidad_minima}`}) — ${money(tier.precio_unitario)} c/u${extraDocena} — ${money(lineTotal)}\n`;
       } else {
         pendientes++;
-        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${item.quantity} ${item.quantity===1?"unidad":"unidades"} — precio por confirmar\n`;
+        text+=`Ref ${item.name.replace(/^Ref[: ]*/i,"")} — ${qty} ${qty===1?"unidad":"unidades"}${porDocena?` (${docenas} ${docenas===1?"docena":"docenas"})`:""} — precio por confirmar\n`;
       }
     });
     text+=`\nTotal de unidades: ${totalUnits()}\n`;
@@ -128,19 +183,29 @@
       container.innerHTML='<div class="cart-empty">Tu carrito está vacío.<br>Agrega las referencias que te interesan.</div>';
     } else {
       container.innerHTML=cart.map(item=>{
+        const porDocena=esItemPorDocena(item);
+        const multiplo=normalizarMultiplo(item.multiploVenta,porDocena);
+        const qty=normalizarCantidad(item.quantity,multiplo);
+        const docenas=porDocena?qty/multiplo:0;
         const imageUrl=safeImageUrl(item.image);
         const imageMarkup=imageUrl
           ? `<img class="cart-item-image" src="${escapeAttr(imageUrl)}" alt="" loading="lazy">`
           : '<div class="cart-item-image cart-item-image-placeholder" aria-hidden="true">🧺</div>';
+        const badgeMarkup=porDocena
+          ? `<span class="cart-item-badge">Solo por docena (×${multiplo})</span>`
+          : "";
+        const qtyLabel=porDocena ? `${qty} u (${docenas} doc)` : String(qty);
+        const minusTitle=porDocena ? `Restar 1 docena (${multiplo} u)` : "Restar 1 unidad";
+        const plusTitle=porDocena ? `Sumar 1 docena (${multiplo} u)` : "Sumar 1 unidad";
         return `
         <div class="cart-item">
           ${imageMarkup}
-          <div><div class="cart-item-name">${escapeHtml(item.name)}</div>
-          <div class="cart-item-sub">${tierSummary(item)}</div>
+          <div><div class="cart-item-name">${escapeHtml(item.name)}${badgeMarkup}</div>
+          <div class="cart-item-sub">${tierSummary({...item,quantity:qty,ventaPorDocena:porDocena,multiploVenta:multiplo})}</div>
           <div class="cart-controls">
-            <button type="button" data-cart-minus="${escapeAttr(item.id)}">−</button>
-            <span class="cart-qty">${item.quantity}</span>
-            <button type="button" data-cart-plus="${escapeAttr(item.id)}">+</button>
+            <button type="button" data-cart-minus="${escapeAttr(item.id)}" title="${escapeAttr(minusTitle)}" aria-label="${escapeAttr(minusTitle)}">−</button>
+            <span class="cart-qty">${escapeHtml(qtyLabel)}</span>
+            <button type="button" data-cart-plus="${escapeAttr(item.id)}" title="${escapeAttr(plusTitle)}" aria-label="${escapeAttr(plusTitle)}">+</button>
             <button type="button" class="cart-remove" data-cart-remove="${escapeAttr(item.id)}">Eliminar</button>
           </div></div>
         </div>`;
@@ -152,10 +217,19 @@
     }
   }
   function tierSummary(item){
+    const porDocena=esItemPorDocena(item);
+    const multiplo=normalizarMultiplo(item.multiploVenta,porDocena);
+    const qty=normalizarCantidad(item.quantity,multiplo);
+    const docenas=porDocena?qty/multiplo:0;
     const tier=precioDe(item);
-    if(!tier) return `${item.quantity===1?"1 unidad":`${item.quantity} unidades`} · precio por confirmar`;
-    const total=tier.precio_unitario*item.quantity;
-    return `${item.quantity} × ${money(tier.precio_unitario)} c/u · ${money(total)}${tier.esEstimado?` estimado (tarifa desde ${tier.cantidad_minima})`:` (tarifa desde ${tier.cantidad_minima})`}`;
+    if(!tier) return porDocena
+      ? `${qty} u (${docenas} ${docenas===1?"docena":"docenas"}) · precio por confirmar`
+      : `${qty===1?"1 unidad":`${qty} unidades`} · precio por confirmar`;
+    const total=tier.precio_unitario*qty;
+    if(porDocena){
+      return `${qty} u (${docenas} ${docenas===1?"docena":"docenas"}) × ${money(tier.precio_unitario)} c/u · ${money(total)} (${money(tier.precio_unitario*multiplo)} / docena)`;
+    }
+    return `${qty} × ${money(tier.precio_unitario)} c/u · ${money(total)}${tier.esEstimado?` estimado (tarifa desde ${tier.cantidad_minima})`:` (tarifa desde ${tier.cantidad_minima})`}`;
   }
   function safeImageUrl(value){
     try {
@@ -183,13 +257,18 @@
     const add=event.target.closest(".add-to-cart, #add-product-to-cart");
     if(add){
       const id=add.dataset.id||"", name=add.dataset.name||getCardName(add);
-      let quantity=1;
+      const ventaPorDocena=add.dataset.ventaPorDocena==="true"||Number(add.dataset.multiploVenta)===12;
+      const multiploVenta=normalizarMultiplo(add.dataset.multiploVenta,ventaPorDocena);
+      let quantity=multiploVenta;
       const qtyInput=document.getElementById("product-qty");
-      if(add.id==="add-product-to-cart" && qtyInput) quantity=Math.max(1,parseInt(qtyInput.value,10)||1);
+      if(add.id==="add-product-to-cart" && qtyInput){
+        quantity=normalizarCantidad(qtyInput.value,multiploVenta);
+        qtyInput.value=String(quantity);
+      }
       let prices=[];
       try { prices=JSON.parse(add.dataset.prices||"[]"); } catch (_) {}
       if(!prices.length) prices=legacyPrices.get(id.replace(/^supabase-/,""))||[];
-      if(id)addToCart({id,name,quantity,image:getProductImage(add),prices});
+      if(id)addToCart({id,name,quantity,image:getProductImage(add),prices,ventaPorDocena,multiploVenta});
       return;
     }
     if(event.target.closest("#open-cart")){event.preventDefault();openCart();return;}
@@ -237,7 +316,9 @@ function enhanceProductCards() {
 
       const caption = document.createElement("span");
       caption.className = "product-price-caption";
-      caption.textContent = "precio mayorista";
+      caption.textContent = card.dataset.ventaPorDocena === "true"
+        ? "c/u en paquete de 12 · solo docenas"
+        : "precio mayorista";
       price.appendChild(caption);
       price.dataset.priceEnhanced = "true";
     }
@@ -264,6 +345,12 @@ function enhanceProductCards() {
       badge.setAttribute("aria-hidden", "true");
       badge.textContent = `${quantity}+ unids`;
       imageArea.appendChild(badge);
+    }
+    if (card.dataset.ventaPorDocena === "true" && !imageArea.querySelector(".product-dozen-badge")) {
+      const dozenBadge = document.createElement("span");
+      dozenBadge.className = "product-dozen-badge";
+      dozenBadge.textContent = `Solo docena (×${card.dataset.multiploVenta || "12"})`;
+      imageArea.appendChild(dozenBadge);
     }
   }
 }

@@ -75,6 +75,9 @@ src="https://www.facebook.com/tr?id=1328987255274375&ev=PageView&noscript=1"
      <img class="modal-content" id="imgZoom">
     </div>
 
+    <!-- Aviso de venta exclusiva por docena (solo cuando aplica) -->
+    <div id="product-sale-mode" class="product-dozen-notice" hidden></div>
+
     <!-- Tabla dinámica de precios -->
     <div id="product-prices"></div>
 
@@ -84,6 +87,7 @@ src="https://www.facebook.com/tr?id=1328987255274375&ev=PageView&noscript=1"
       <input id="product-qty" class="qty-input" type="number" min="1" value="1" aria-label="Cantidad">
       <button id="add-product-to-cart" type="button" class="btn-cart-add" disabled>Agregar al carrito 🛒</button>
     </div>
+    <p id="product-qty-hint" class="product-qty-hint" hidden aria-live="polite"></p>
 
     <!-- Botón WhatsApp individual -->
     <a id="whatsapp-link" target="_blank" class="btn-whatsapp">Pedir lista y disponibilidad</a>

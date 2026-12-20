@@ -13,6 +13,30 @@
     return String(valor||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
   }
 
+  function esErrorColumnaDocena(error) {
+    const msg = String(error?.message || error?.details || "").toLowerCase();
+    return error?.code === "42703" || error?.code === "PGRST204" || msg.includes("venta_por_docena") || msg.includes("multiplo_venta");
+  }
+
+  function esVentaPorDocena(producto) {
+    return Boolean(producto?.venta_por_docena) || Number(producto?.multiplo_venta) === 12;
+  }
+
+  function multiploDeProducto(producto) {
+    if (esVentaPorDocena(producto)) return 12;
+    const multiplo = Math.round(Number(producto?.multiplo_venta) || 1);
+    return multiplo >= 1 ? multiplo : 1;
+  }
+
+  function preciosAplicables(lista, multiplo = 1) {
+    const validos = (Array.isArray(lista) ? lista : []).filter(p => Number(p.cantidad_minima) > 0 && Number(p.precio_unitario) > 0);
+    if (multiplo > 1) {
+      const filtrados = validos.filter(p => Number(p.cantidad_minima) >= multiplo);
+      return filtrados.length ? filtrados : validos;
+    }
+    return validos;
+  }
+
   function referenciasLocales() {
     return new Map(Array.from(galeria.querySelectorAll(".product"), tarjeta => {
       const titulo = tarjeta.querySelector("h3");
@@ -42,10 +66,17 @@
   }
 
   function crearTarjeta(producto, precios) {
+    const porDocena = esVentaPorDocena(producto);
+    const multiplo = multiploDeProducto(producto);
+    const preciosVigentes = preciosAplicables(precios, multiplo);
     const tarjeta = document.createElement("article");
     tarjeta.className = "product";
     tarjeta.dataset.cat = producto.categoria || "";
     tarjeta.dataset.subcat = producto.subcategoria || "";
+    if (porDocena) {
+      tarjeta.dataset.ventaPorDocena = "true";
+      tarjeta.dataset.multiploVenta = String(multiplo);
+    }
 
     const enlace = document.createElement("a");
     enlace.href = `producto.html?id=${encodeURIComponent(producto.id)}&origen=supabase`;
@@ -60,19 +91,27 @@
     tarjeta.appendChild(enlace);
 
     tarjeta.appendChild(elemento("h3", producto.referencia ? `Ref ${producto.referencia}` : producto.nombre));
-    tarjeta.appendChild(elemento("p", precioDestacado(precios)));
+    tarjeta.appendChild(elemento("p", precioDestacado(preciosVigentes)));
 
     const boton = document.createElement("button");
     boton.type = "button";
     boton.className = "btn-cart-add add-to-cart";
     boton.dataset.id = `supabase-${producto.id}`;
     boton.dataset.name = producto.referencia || producto.nombre || `ID ${producto.id}`;
-    boton.dataset.prices = JSON.stringify(precios.map(precio => ({
+    if (porDocena) {
+      boton.dataset.ventaPorDocena = "true";
+      boton.dataset.multiploVenta = String(multiplo);
+    }
+    const tiersSerializados = preciosVigentes.map(precio => ({
       cantidad_minima: Number(precio.cantidad_minima),
       precio_unitario: Number(precio.precio_unitario)
-    })));
-    window.MartexCart?.setProductPrices(producto.id, precios);
-    boton.textContent = "Agregar al carrito 🛒";
+    }));
+    boton.dataset.prices = JSON.stringify(tiersSerializados);
+    window.MartexCart?.setProductPrices(producto.id, tiersSerializados, {
+      ventaPorDocena: porDocena,
+      multiploVenta: multiplo
+    });
+    boton.textContent = porDocena ? `Agregar 1 docena (${multiplo}u) 🛒` : "Agregar al carrito 🛒";
     tarjeta.appendChild(boton);
     return tarjeta;
   }
@@ -104,10 +143,17 @@
   }
 
   async function cargarProductosPublicados() {
-    const { data: productos, error: errorProductos } = await cliente
+    let consultaProductos = await cliente
       .from("productos")
-      .select("id, referencia, nombre, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado")
+      .select("id, referencia, nombre, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado, venta_por_docena, multiplo_venta")
       .order("id", { ascending: true });
+    if (consultaProductos.error && esErrorColumnaDocena(consultaProductos.error)) {
+      consultaProductos = await cliente
+        .from("productos")
+        .select("id, referencia, nombre, categoria, subcategoria, imagen_url, imagenes_url, publicado, eliminado")
+        .order("id", { ascending: true });
+    }
+    const { data: productos, error: errorProductos } = consultaProductos;
 
     if (errorProductos) throw errorProductos;
     if (!productos.length) return;
@@ -216,18 +262,28 @@
 
     const leaderIds = [...new Set((data || []).map(item => item.producto_id).filter(Boolean))];
     const preciosPorLider = new Map();
+    const reglasPorLider = new Map();
     if (leaderIds.length) {
-      const { data: preciosData, error: preciosError } = await cliente
-        .from("precios")
-        .select("producto_id, cantidad_minima, precio_unitario")
-        .in("producto_id", leaderIds)
-        .order("cantidad_minima", { ascending: true });
-      if (!preciosError) {
-        for (const row of preciosData || []) {
+      const [preciosRes, reglasRes] = await Promise.all([
+        cliente
+          .from("precios")
+          .select("producto_id, cantidad_minima, precio_unitario")
+          .in("producto_id", leaderIds)
+          .order("cantidad_minima", { ascending: true }),
+        cliente
+          .from("productos")
+          .select("id, venta_por_docena, multiplo_venta")
+          .in("id", leaderIds)
+      ]);
+      if (!preciosRes.error) {
+        for (const row of preciosRes.data || []) {
           const list = preciosPorLider.get(row.producto_id) || [];
           list.push(row);
           preciosPorLider.set(row.producto_id, list);
         }
+      }
+      if (!reglasRes.error) {
+        for (const row of reglasRes.data || []) reglasPorLider.set(row.id, row);
       }
     }
 
@@ -375,9 +431,15 @@
       refEl.textContent = ref;
       refEl.hidden = !ref;
 
-      const precioInfo = resumenPrecioMayorista(preciosPorLider.get(leader.producto_id));
+      const reglaLider = reglasPorLider.get(leader.producto_id);
+      const porDocena = esVentaPorDocena(reglaLider);
+      const multiplo = multiploDeProducto(reglaLider);
+      const preciosFiltrados = preciosAplicables(preciosPorLider.get(leader.producto_id), multiplo);
+      const precioInfo = resumenPrecioMayorista(preciosFiltrados);
       priceEl.textContent = precioInfo.value;
-      priceNoteEl.textContent = precioInfo.note;
+      priceNoteEl.textContent = porDocena
+        ? `${precioInfo.note} · Solo por docena (×${multiplo})`
+        : precioInfo.note;
 
       unitsEl.textContent = `${Number(leader.unidades || 0).toLocaleString("es-CO")} unds.`;
       unitsNoteEl.textContent = periodNotes[period] || "unidades netas vendidas";
@@ -396,7 +458,19 @@
         addBtn.dataset.name = leader.referencia || leader.nombre || `ID ${leader.producto_id}`;
         addBtn.dataset.prices = JSON.stringify(precioInfo.tiers);
         addBtn.dataset.image = photo;
-        window.MartexCart?.setProductPrices(leader.producto_id, precioInfo.tiers);
+        if (porDocena) {
+          addBtn.dataset.ventaPorDocena = "true";
+          addBtn.dataset.multiploVenta = String(multiplo);
+          addBtn.textContent = `Agregar 1 docena (${multiplo}u)`;
+        } else {
+          delete addBtn.dataset.ventaPorDocena;
+          delete addBtn.dataset.multiploVenta;
+          addBtn.textContent = "Agregar al pedido";
+        }
+        window.MartexCart?.setProductPrices(leader.producto_id, precioInfo.tiers, {
+          ventaPorDocena: porDocena,
+          multiploVenta: multiplo
+        });
       }
 
       cargarMedioBanner(leader, photo, altText, animate);

@@ -24,6 +24,40 @@
     return adicionales.length ? adicionales : (producto.imagen_url ? [producto.imagen_url] : []);
   }
 
+  function esErrorColumnaDocena(error) {
+    const msg = String(error?.message || error?.details || "").toLowerCase();
+    return error?.code === "42703" || error?.code === "PGRST204" || msg.includes("venta_por_docena") || msg.includes("multiplo_venta");
+  }
+
+  function esVentaPorDocena(producto) {
+    return Boolean(producto?.venta_por_docena) || Number(producto?.multiplo_venta) === 12;
+  }
+
+  function multiploDeProducto(producto) {
+    if (esVentaPorDocena(producto)) return 12;
+    const multiplo = Math.round(Number(producto?.multiplo_venta) || 1);
+    return multiplo >= 1 ? multiplo : 1;
+  }
+
+  function preciosAplicables(lista, multiplo = 1) {
+    const validos = (Array.isArray(lista) ? lista : []).filter(p => Number(p.cantidad_minima) > 0 && Number(p.precio_unitario) > 0);
+    if (multiplo > 1) {
+      const filtrados = validos.filter(p => Number(p.cantidad_minima) >= multiplo);
+      return filtrados.length ? filtrados : validos;
+    }
+    return validos;
+  }
+
+  function normalizarMultiploCantidad(valor, multiplo) {
+    const parsed = Math.max(1, Math.round(Number(valor) || multiplo));
+    if (multiplo <= 1) return parsed;
+    return Math.max(multiplo, Math.ceil(parsed / multiplo) * multiplo);
+  }
+
+  function formatoCOP(valor) {
+    return `$${Math.round(Number(valor) || 0).toLocaleString("es-CO")}`;
+  }
+
   function prepararZoom(imagen) {
     const modal = document.getElementById("myModal");
     const imagenZoom = document.getElementById("imgZoom");
@@ -41,13 +75,18 @@
     };
   }
 
-  function mostrarPrecios(precios) {
+  function mostrarPrecios(precios, opciones = {}) {
+    const porDocena = Boolean(opciones.porDocena);
+    const multiplo = Number(opciones.multiplo) || (porDocena ? 12 : 1);
     const contenedor = document.getElementById("product-prices");
-    const titulo = crear("h3", "Precios por cantidad");
+    const titulo = crear("h3", porDocena ? "Precios por docena (precio por unidad dentro del paquete de 12)" : "Precios por cantidad");
     const tabla = document.createElement("table");
     tabla.className = "prices-table";
     const cabecera = document.createElement("tr");
-    for (const nombreColumna of ["Cantidad mínima", "Precio unitario"]) {
+    const columnas = porDocena
+      ? ["Cantidad mínima", "Precio c/u (en docena)", `Total por docena (${multiplo} u)`]
+      : ["Cantidad mínima", "Precio unitario"];
+    for (const nombreColumna of columnas) {
       const celda = crear("th", nombreColumna);
       cabecera.appendChild(celda);
     }
@@ -55,8 +94,20 @@
 
     for (const precio of precios) {
       const fila = document.createElement("tr");
-      fila.appendChild(crear("td", `${precio.cantidad_minima} unidades`));
-      fila.appendChild(crear("td", `$${Number(precio.precio_unitario).toLocaleString("es-CO")}`));
+      const cantidad = Number(precio.cantidad_minima);
+      const unitario = Number(precio.precio_unitario);
+      if (porDocena) {
+        const docenas = cantidad / multiplo;
+        const etiquetaCantidad = Number.isInteger(docenas)
+          ? `${cantidad} unidades (${docenas} ${docenas === 1 ? "docena" : "docenas"})`
+          : `${cantidad} unidades`;
+        fila.appendChild(crear("td", etiquetaCantidad));
+        fila.appendChild(crear("td", `${formatoCOP(unitario)} c/u`));
+        fila.appendChild(crear("td", formatoCOP(unitario * multiplo)));
+      } else {
+        fila.appendChild(crear("td", `${cantidad} unidades`));
+        fila.appendChild(crear("td", formatoCOP(unitario)));
+      }
       tabla.appendChild(fila);
     }
 
@@ -80,12 +131,20 @@
   async function cargarRecomendados(productoActual) {
     const grid = document.getElementById("recommended-grid");
     if (!grid) return;
-    const consultaSupabase = await cliente
+    let consultaSupabase = await cliente
       .from("productos")
-      .select("id, referencia, nombre, imagen_url, imagenes_url")
+      .select("id, referencia, nombre, imagen_url, imagenes_url, venta_por_docena, multiplo_venta")
       .eq("publicado", true)
       .neq("id", productoActual.id)
       .order("id", { ascending: true });
+    if (consultaSupabase.error && esErrorColumnaDocena(consultaSupabase.error)) {
+      consultaSupabase = await cliente
+        .from("productos")
+        .select("id, referencia, nombre, imagen_url, imagenes_url")
+        .eq("publicado", true)
+        .neq("id", productoActual.id)
+        .order("id", { ascending: true });
+    }
     if (consultaSupabase.error) throw consultaSupabase.error;
 
     let productosJson = [];
@@ -149,8 +208,17 @@
 
     grid.replaceChildren();
     for (const recomendado of productos) {
+      const porDocenaRec = recomendado.origen === "supabase" && esVentaPorDocena(recomendado.producto);
+      const multiploRec = recomendado.origen === "supabase" ? multiploDeProducto(recomendado.producto) : 1;
+      const preciosRec = recomendado.origen === "supabase"
+        ? preciosAplicables(porProducto.get(recomendado.id) || [], multiploRec)
+        : [];
       const tarjeta = document.createElement("article");
       tarjeta.className = "product";
+      if (porDocenaRec) {
+        tarjeta.dataset.ventaPorDocena = "true";
+        tarjeta.dataset.multiploVenta = String(multiploRec);
+      }
       const enlace = document.createElement("a");
       enlace.href = recomendado.origen === "supabase"
         ? `producto.html?id=${encodeURIComponent(recomendado.id)}&origen=supabase`
@@ -165,7 +233,7 @@
       tarjeta.appendChild(enlace);
       tarjeta.appendChild(crear("h3", recomendado.nombre));
       const resumen = recomendado.origen === "supabase"
-        ? precioResumen(porProducto.get(recomendado.id) || [])
+        ? precioResumen(preciosRec)
         : (recomendado.preciosJson.at(-1)?.Unidad || recomendado.preciosJson.at(-1)?.unidad || "Precios por consultar");
       tarjeta.appendChild(crear("p", recomendado.origen === "supabase" ? resumen : `Mayorista desde ${resumen}`));
       const boton = document.createElement("button");
@@ -173,7 +241,19 @@
       boton.className = "btn-cart-add add-to-cart";
       boton.dataset.id = recomendado.origen === "supabase" ? `supabase-${recomendado.id}` : String(recomendado.id);
       boton.dataset.name = recomendado.nombre;
-      boton.textContent = "Agregar al carrito 🛒";
+      if (recomendado.origen === "supabase") {
+        boton.dataset.prices = JSON.stringify(preciosRec.map(precio => ({
+          cantidad_minima: Number(precio.cantidad_minima),
+          precio_unitario: Number(precio.precio_unitario)
+        })));
+      }
+      if (porDocenaRec) {
+        boton.dataset.ventaPorDocena = "true";
+        boton.dataset.multiploVenta = String(multiploRec);
+        boton.textContent = `Agregar 1 docena (${multiploRec}u) 🛒`;
+      } else {
+        boton.textContent = "Agregar al carrito 🛒";
+      }
       tarjeta.appendChild(boton);
       grid.appendChild(tarjeta);
     }
@@ -182,12 +262,21 @@
   async function cargarFicha() {
     if (!id) throw new Error("Falta el ID del producto en la dirección.");
 
-    const { data: producto, error: errorProducto } = await cliente
+    let consultaProducto = await cliente
       .from("productos")
-      .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url")
+      .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url, venta_por_docena, multiplo_venta")
       .eq("id", id)
       .eq("publicado", true)
       .maybeSingle();
+    if (consultaProducto.error && esErrorColumnaDocena(consultaProducto.error)) {
+      consultaProducto = await cliente
+        .from("productos")
+        .select("id, referencia, nombre, descripcion, categoria, subcategoria, imagen_url, imagenes_url")
+        .eq("id", id)
+        .eq("publicado", true)
+        .maybeSingle();
+    }
+    const { data: producto, error: errorProducto } = consultaProducto;
     if (errorProducto) throw errorProducto;
     if (!producto) throw new Error("No se encontró un producto publicado con ese ID.");
 
@@ -230,18 +319,84 @@
       imagenPrincipal.hidden = true;
     }
 
-    mostrarPrecios(precios || []);
+    const porDocena = esVentaPorDocena(producto);
+    const multiplo = multiploDeProducto(producto);
+    const preciosVigentes = preciosAplicables(precios || [], multiplo);
+
+    const avisoDocena = document.getElementById("product-sale-mode");
+    if (avisoDocena) {
+      avisoDocena.replaceChildren();
+      avisoDocena.hidden = !porDocena;
+      if (porDocena) {
+        const strong = crear("strong", `Venta exclusiva por docena (paquetes de ${multiplo} unidades)`);
+        const detail = crear("span", `El precio corresponde a cada unidad dentro del paquete de ${multiplo}. Las cantidades se agregan en múltiplos de ${multiplo} (${multiplo}, ${multiplo * 2}, ${multiplo * 3}…).`);
+        avisoDocena.append(strong, detail);
+      }
+    }
+
+    mostrarPrecios(preciosVigentes, { porDocena, multiplo });
+
+    const tiersSerializados = preciosVigentes.map(precio => ({
+      cantidad_minima: Number(precio.cantidad_minima),
+      precio_unitario: Number(precio.precio_unitario)
+    }));
+
+    const qtyInput = document.getElementById("product-qty");
+    const qtyHint = document.getElementById("product-qty-hint");
+    const actualizarAyudaCantidad = (ajustarValor = false) => {
+      if (!qtyInput || !qtyHint) return;
+      qtyHint.hidden = !porDocena;
+      if (!porDocena) return;
+      const valorCrudo = Number(qtyInput.value);
+      const valido = normalizarMultiploCantidad(valorCrudo, multiplo);
+      if (ajustarValor && valorCrudo !== valido) qtyInput.value = String(valido);
+      const docenas = valido / multiplo;
+      const tier = tiersSerializados.filter(t => t.cantidad_minima <= valido).at(-1) || tiersSerializados[0];
+      const resumenPrecio = tier
+        ? ` · ${formatoCOP(tier.precio_unitario)} c/u (${formatoCOP(tier.precio_unitario * multiplo)} / docena) · Total: ${formatoCOP(tier.precio_unitario * valido)}`
+        : "";
+      qtyHint.textContent = `Múltiplos de ${multiplo}: ${valido} unidades (${docenas} ${docenas === 1 ? "docena" : "docenas"})${resumenPrecio}`;
+    };
+
+    if (qtyInput) {
+      if (porDocena) {
+        qtyInput.min = String(multiplo);
+        qtyInput.step = String(multiplo);
+        qtyInput.value = String(multiplo);
+        qtyInput.onchange = () => actualizarAyudaCantidad(true);
+        qtyInput.onblur = () => actualizarAyudaCantidad(true);
+        qtyInput.oninput = () => actualizarAyudaCantidad(false);
+        actualizarAyudaCantidad(true);
+      } else {
+        qtyInput.min = "1";
+        qtyInput.step = "1";
+        qtyInput.value = "1";
+        if (qtyHint) qtyHint.hidden = true;
+      }
+    }
+
     const botonCarrito = document.getElementById("add-product-to-cart");
     botonCarrito.dataset.id = `supabase-${producto.id}`;
     botonCarrito.dataset.name = nombre;
-    botonCarrito.dataset.prices = JSON.stringify((precios || []).map(precio => ({
-      cantidad_minima: Number(precio.cantidad_minima),
-      precio_unitario: Number(precio.precio_unitario)
-    })));
-    window.MartexCart?.setProductPrices(producto.id, precios || []);
+    botonCarrito.dataset.prices = JSON.stringify(tiersSerializados);
+    if (porDocena) {
+      botonCarrito.dataset.ventaPorDocena = "true";
+      botonCarrito.dataset.multiploVenta = String(multiplo);
+      botonCarrito.textContent = "Agregar docena(s) al carrito 🛒";
+    } else {
+      delete botonCarrito.dataset.ventaPorDocena;
+      delete botonCarrito.dataset.multiploVenta;
+      botonCarrito.textContent = "Agregar al carrito 🛒";
+    }
+    window.MartexCart?.setProductPrices(producto.id, tiersSerializados, {
+      ventaPorDocena: porDocena,
+      multiploVenta: multiplo
+    });
     botonCarrito.disabled = false;
 
-    const mensaje = `Hola, quiero comprar el producto: ${nombre}`;
+    const mensaje = porDocena
+      ? `Hola, quiero comprar el producto: ${nombre} (venta por docena · múltiplos de ${multiplo})`
+      : `Hola, quiero comprar el producto: ${nombre}`;
     const enlaceWhatsApp = document.getElementById("whatsapp-link");
     enlaceWhatsApp.href = `https://wa.me/573015547616?text=${encodeURIComponent(mensaje)}`;
 
