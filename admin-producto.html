@@ -32,6 +32,13 @@
     #imagenes-preview { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:.75rem; }
     #imagenes-preview img { width:110px; height:110px; object-fit:cover; border-radius:9px; border:1px solid var(--line); }
     #lista-productos { display:grid; gap:.75rem; }
+    .product-picker { margin-top:1rem; display:grid; gap:.65rem; }
+    .product-search-row { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:.5rem .9rem; }
+    .product-search-row label { margin:0; flex:1 1 320px; max-width:620px; }
+    .product-search-control { display:flex; gap:.5rem; align-items:center; margin-top:.35rem; }
+    .product-search-control input { margin-top:0; flex:1; min-width:0; max-width:none; }
+    .product-search-control button[hidden] { display:none; }
+    .product-filter-count { margin:0; padding-bottom:.45rem; white-space:nowrap; }
     .product-selection { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:.6rem; align-items:end; }
     .product-selection label { margin:0; }
     #producto-seleccionado { display:flex; gap:.9rem; align-items:center; margin-top:1rem; padding:.8rem; background:#f7f9f8; border:1px solid var(--line); border-radius:10px; min-height:90px; }
@@ -90,12 +97,23 @@
     <h2>Productos existentes</h2>
     <p class="nota">¿Aún tienes referencias del catálogo anterior? Impórtalas una vez para poder editarlas aquí junto con sus fotos y precios. Se conservarán sus imágenes actuales y no se duplicarán las referencias ya registradas.</p>
     <button id="importar-referencias-antiguas" type="button" class="secondary">Incorporar referencias antiguas</button>
-    <div class="product-selection">
-      <label for="producto-existente">Referencia del producto
-        <select id="producto-existente"><option value="">Cargando referencias...</option></select>
-      </label>
-      <button id="editar-producto" type="button" class="secondary">Editar</button>
-      <button id="eliminar-producto" type="button" class="danger">Eliminar</button>
+    <div class="product-picker">
+      <div class="product-search-row">
+        <label for="buscar-producto">Buscar referencia o nombre
+          <span class="product-search-control">
+            <input id="buscar-producto" type="search" placeholder="Ej. 813, 1065 o pijama…" autocomplete="off" aria-controls="producto-existente">
+            <button id="limpiar-busqueda-producto" type="button" class="secondary" hidden>Limpiar</button>
+          </span>
+        </label>
+        <span id="contador-productos-filtrados" class="nota product-filter-count" aria-live="polite"></span>
+      </div>
+      <div class="product-selection">
+        <label for="producto-existente">Referencia del producto
+          <select id="producto-existente"><option value="">Cargando referencias...</option></select>
+        </label>
+        <button id="editar-producto" type="button" class="secondary">Editar</button>
+        <button id="eliminar-producto" type="button" class="danger">Eliminar</button>
+      </div>
     </div>
     <div id="producto-seleccionado" hidden aria-live="polite"></div>
   </section>

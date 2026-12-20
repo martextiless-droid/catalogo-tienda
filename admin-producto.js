@@ -11,6 +11,9 @@
   const formulario = document.getElementById("producto-form");
   const selectorCategoria = document.getElementById("categoria");
   const selectorProducto = document.getElementById("producto-existente");
+  const buscadorProducto = document.getElementById("buscar-producto");
+  const botonLimpiarBusqueda = document.getElementById("limpiar-busqueda-producto");
+  const contadorFiltrados = document.getElementById("contador-productos-filtrados");
   const productoSeleccionado = document.getElementById("producto-seleccionado");
   const selectorImagenes = document.getElementById("imagenes");
   const previsualizacion = document.getElementById("imagenes-preview");
@@ -28,9 +31,113 @@
   const previewPrecio12 = document.getElementById("preview-precio12");
   const previewPrecio120 = document.getElementById("preview-precio120");
   const cacheProductos = new Map();
+  let productosOrdenados = [];
   let productoEditandoId = null;
   let urlsTemporales = [];
   let soportaColumnasDocena = true;
+  const comparadorNatural = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+
+  function normalizarTextoBusqueda(valor) {
+    return String(valor || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLocaleLowerCase("es");
+  }
+
+  function compararProductosPorReferencia(a, b) {
+    const refA = extraerReferencia(a?.referencia);
+    const refB = extraerReferencia(b?.referencia);
+    if (refA && !refB) return -1;
+    if (!refA && refB) return 1;
+    if (refA && refB) {
+      const cmpRef = comparadorNatural.compare(refA, refB);
+      if (cmpRef !== 0) return cmpRef;
+    }
+    const cmpNombre = comparadorNatural.compare(String(a?.nombre || ""), String(b?.nombre || ""));
+    if (cmpNombre !== 0) return cmpNombre;
+    return (Number(a?.id) || 0) - (Number(b?.id) || 0);
+  }
+
+  function etiquetaOpcionProducto(producto) {
+    const estadoPublicacion = producto.publicado ? "Publicado" : "Borrador";
+    const sufijoDocena = esVentaPorDocena(producto) ? " · Solo docena ×12" : "";
+    return `${producto.referencia || `ID ${producto.id}`} — ${producto.nombre} (${estadoPublicacion}${sufijoDocena})`;
+  }
+
+  function filtrarProductosPorTermino(termino) {
+    const limpio = normalizarTextoBusqueda(termino);
+    if (!limpio) return productosOrdenados;
+    const sinPrefijoRef = normalizarTextoBusqueda(extraerReferencia(limpio));
+    return productosOrdenados.filter(producto => {
+      const refRaw = normalizarTextoBusqueda(producto.referencia);
+      const refLimpia = normalizarTextoBusqueda(extraerReferencia(producto.referencia));
+      const nombre = normalizarTextoBusqueda(producto.nombre);
+      return refRaw.includes(limpio)
+        || refLimpia.includes(limpio)
+        || (sinPrefijoRef && (refLimpia.includes(sinPrefijoRef) || refRaw.includes(sinPrefijoRef)))
+        || nombre.includes(limpio);
+    });
+  }
+
+  function renderizarOpcionesProductos(seleccionPreferida = selectorProducto.value) {
+    const seleccionActual = seleccionPreferida ? String(seleccionPreferida) : "";
+    const termino = buscadorProducto?.value || "";
+    const hayFiltro = Boolean(termino.trim());
+    const coincidencias = filtrarProductosPorTermino(termino);
+
+    if (botonLimpiarBusqueda) botonLimpiarBusqueda.hidden = !hayFiltro;
+    if (contadorFiltrados) {
+      if (!productosOrdenados.length) {
+        contadorFiltrados.textContent = "";
+      } else if (!hayFiltro) {
+        contadorFiltrados.textContent = `${productosOrdenados.length} referencias`;
+      } else if (coincidencias.length) {
+        contadorFiltrados.textContent = `${coincidencias.length} de ${productosOrdenados.length} referencias`;
+      } else {
+        contadorFiltrados.textContent = `Sin coincidencias para “${termino.trim()}”`;
+      }
+    }
+
+    selectorProducto.replaceChildren();
+    const productoActual = seleccionActual ? cacheProductos.get(seleccionActual) : null;
+    const actualEnCoincidencias = Boolean(productoActual && coincidencias.some(item => String(item.id) === seleccionActual));
+
+    if (!hayFiltro) {
+      selectorProducto.add(new Option("Seleccionar referencia", ""));
+      for (const producto of coincidencias) {
+        selectorProducto.add(new Option(etiquetaOpcionProducto(producto), String(producto.id)));
+      }
+    } else {
+      selectorProducto.add(new Option(
+        coincidencias.length
+          ? `Resultados (${coincidencias.length}) — selecciona una referencia`
+          : "Sin coincidencias",
+        ""
+      ));
+      if (productoActual && !actualEnCoincidencias) {
+        const grupoActual = document.createElement("optgroup");
+        grupoActual.label = "Selección actual";
+        grupoActual.appendChild(new Option(etiquetaOpcionProducto(productoActual), String(productoActual.id)));
+        selectorProducto.appendChild(grupoActual);
+      }
+      if (coincidencias.length) {
+        const contenedor = (productoActual && !actualEnCoincidencias)
+          ? Object.assign(document.createElement("optgroup"), { label: `Coincidencias (${coincidencias.length})` })
+          : selectorProducto;
+        for (const producto of coincidencias) {
+          contenedor.appendChild(new Option(etiquetaOpcionProducto(producto), String(producto.id)));
+        }
+        if (contenedor !== selectorProducto) selectorProducto.appendChild(contenedor);
+      }
+    }
+
+    if (seleccionActual && cacheProductos.has(seleccionActual)) {
+      selectorProducto.value = seleccionActual;
+    } else {
+      selectorProducto.value = "";
+    }
+  }
 
   function esErrorColumnaDocena(error) {
     const msg = String(error?.message || error?.details || "").toLowerCase();
@@ -271,17 +378,14 @@
       soportaColumnasDocena = true;
     }
     if (consulta.error) throw consulta.error;
-    const productos = consulta.data;
+    const productos = [...(consulta.data || [])].sort(compararProductosPorReferencia);
 
     cacheProductos.clear();
-    selectorProducto.replaceChildren(new Option("Seleccionar referencia", ""));
-    for (const producto of productos || []) {
+    productosOrdenados = productos;
+    for (const producto of productosOrdenados) {
       cacheProductos.set(String(producto.id), producto);
-      const estadoPublicacion = producto.publicado ? "Publicado" : "Borrador";
-      const sufijoDocena = esVentaPorDocena(producto) ? " · Solo docena ×12" : "";
-      selectorProducto.add(new Option(`${producto.referencia || `ID ${producto.id}`} — ${producto.nombre} (${estadoPublicacion}${sufijoDocena})`, producto.id));
     }
-    if (seleccionarId) selectorProducto.value = String(seleccionarId);
+    renderizarOpcionesProductos(seleccionarId || selectorProducto.value);
     mostrarProductoSeleccionado();
     mostrarEstado(`${cacheProductos.size} producto(s) cargado(s).`);
   }
@@ -671,6 +775,39 @@
   document.getElementById("editar-producto").addEventListener("click", iniciarEdicion);
   document.getElementById("eliminar-producto").addEventListener("click", eliminarSeleccionado);
   document.getElementById("importar-referencias-antiguas").addEventListener("click", importarReferenciasAntiguas);
+  buscadorProducto?.addEventListener("input", () => {
+    renderizarOpcionesProductos(selectorProducto.value);
+  });
+  buscadorProducto?.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      if (!buscadorProducto.value) return;
+      event.preventDefault();
+      buscadorProducto.value = "";
+      renderizarOpcionesProductos(selectorProducto.value);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "Enter") {
+      const coincidencias = filtrarProductosPorTermino(buscadorProducto.value);
+      if (!coincidencias.length) return;
+      event.preventDefault();
+      const buscado = normalizarTextoBusqueda(extraerReferencia(buscadorProducto.value));
+      const exacta = coincidencias.find(p => normalizarTextoBusqueda(extraerReferencia(p.referencia)) === buscado);
+      const elegido = exacta || coincidencias[0];
+      if (elegido) {
+        const nuevoId = String(elegido.id);
+        if (productoEditandoId && nuevoId !== String(productoEditandoId)) cancelarEdicion();
+        selectorProducto.value = nuevoId;
+        mostrarProductoSeleccionado();
+      }
+      selectorProducto.focus();
+    }
+  });
+  botonLimpiarBusqueda?.addEventListener("click", () => {
+    if (!buscadorProducto) return;
+    buscadorProducto.value = "";
+    renderizarOpcionesProductos(selectorProducto.value);
+    buscadorProducto.focus();
+  });
   selectorProducto.addEventListener("change", () => {
     if (productoEditandoId && selectorProducto.value !== String(productoEditandoId)) cancelarEdicion();
     mostrarProductoSeleccionado();
