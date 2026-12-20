@@ -1438,11 +1438,11 @@ body.page-producto {
   justify-self: end;
   padding: clamp(32px, 4.5vw, 56px) clamp(22px, 4vw, 54px);
   box-sizing: border-box;
-  transition: opacity .22s ease, transform .22s ease;
+  transition: opacity .26s ease, transform .26s ease;
 }
 
 .best-seller-banner.is-switching .best-seller-copy {
-  opacity: .72;
+  opacity: .55;
   transform: translateY(2px);
 }
 
@@ -1710,23 +1710,23 @@ body.page-producto {
   z-index: 1;
   opacity: 1;
   transform-origin: center top;
-  transition: opacity .4s ease;
+  transition: opacity .3s ease;
   will-change: transform;
 }
 
 .best-seller-image.is-ken-burns {
-  animation: bestSellerKenBurns 14s ease-in-out infinite alternate;
+  animation: bestSellerKenBurns 12s ease-in-out infinite alternate;
 }
 
 .best-seller-media.is-media-switching .best-seller-image {
-  opacity: .35;
+  opacity: .22;
 }
 
 .best-seller-video {
   z-index: 2;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .45s ease;
+  transition: opacity .32s ease;
 }
 
 .best-seller-media.is-video-ready .best-seller-video {

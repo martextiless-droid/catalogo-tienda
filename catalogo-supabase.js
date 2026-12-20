@@ -205,6 +205,25 @@
   // Opcional: mapa de URLs de video por referencia normalizada (p. ej. { "1065": "video/1065.mp4" }).
   // Por convención, también se intenta automáticamente "video/<referencia>.mp4" con respaldo seguro a imagen.
   const BEST_SELLER_VIDEOS = {};
+  const videosNoDisponibles = new Set();
+
+  function esVistaInicioSinFiltros() {
+    const params = new URLSearchParams(window.location.search);
+    const catParam = normalizarCategoria(params.get("cat") || "");
+    const subcatParam = normalizarCategoria(params.get("subcat") || params.get("estilo") || "");
+    const qParam = (params.get("q") || "").trim();
+    if (catParam && catParam !== "all") return false;
+    if (subcatParam && subcatParam !== "all") return false;
+    if (qParam) return false;
+
+    const catSelect = document.getElementById("catalog-category");
+    const subcatSelect = document.getElementById("catalog-subcategory");
+    const searchInput = document.getElementById("catalog-search");
+    if (catSelect && normalizarCategoria(catSelect.value || "all") !== "all") return false;
+    if (subcatSelect && !subcatSelect.disabled && normalizarCategoria(subcatSelect.value || "all") !== "all") return false;
+    if (searchInput && searchInput.value.trim()) return false;
+    return true;
+  }
 
   function formatearIdentidadBanner(leader) {
     const rawName = String(leader.nombre || "").trim();
@@ -235,7 +254,7 @@
       const encoded = encodeURIComponent(ref);
       candidatos.push(`video/${encoded}.mp4`, `video/${encoded}.webm`);
     }
-    return [...new Set(candidatos.filter(Boolean))];
+    return [...new Set(candidatos.filter(src => src && !videosNoDisponibles.has(src)))];
   }
 
   function resumenPrecioMayorista(lista) {
@@ -255,10 +274,27 @@
   async function cargarBannerMasVendido() {
     const banner = document.getElementById("best-seller-banner");
     if (!banner) return;
+    if (!esVistaInicioSinFiltros()) {
+      banner.hidden = true;
+      if (banner._bestSellerRotationTimer) {
+        window.clearInterval(banner._bestSellerRotationTimer);
+        banner._bestSellerRotationTimer = null;
+      }
+      return;
+    }
     const { data, error } = await cliente.rpc("catalogo_productos_mas_vendidos");
     if (error) throw error;
     const lideres = new Map((data || []).map(item => [item.periodo, item]));
     if (!lideres.size) { banner.hidden = true; return; }
+    banner._bestSellerLoaded = true;
+
+    for (const item of lideres.values()) {
+      const foto = item.imagen_url || item.imagenes_url?.[0];
+      if (foto) {
+        const precarga = new Image();
+        precarga.src = foto;
+      }
+    }
 
     const leaderIds = [...new Set((data || []).map(item => item.producto_id).filter(Boolean))];
     const preciosPorLider = new Map();
@@ -344,7 +380,7 @@
         mediaLink.classList.add("is-media-switching");
         window.setTimeout(() => {
           if (requestId === mediaRequestId) mediaLink.classList.remove("is-media-switching");
-        }, 240);
+        }, 160);
       }
 
       resetVideo();
@@ -354,10 +390,14 @@
         placeholder.hidden = true;
         image.alt = altText;
         image.classList.remove("is-ken-burns");
+        image.onload = () => {
+          if (requestId === mediaRequestId) mediaLink?.classList.remove("is-media-switching");
+        };
         image.onerror = () => {
           if (requestId !== mediaRequestId) return;
           image.hidden = true;
           placeholder.hidden = false;
+          mediaLink?.classList.remove("is-media-switching");
         };
         image.src = photo;
         void image.offsetWidth;
@@ -403,7 +443,10 @@
           }
         };
         video.onplaying = revealVideo;
-        video.onerror = () => tryCandidate(index + 1);
+        video.onerror = () => {
+          videosNoDisponibles.add(src);
+          tryCandidate(index + 1);
+        };
         video.src = src;
         video.load();
       };
@@ -421,7 +464,7 @@
       if (animate) {
         banner.classList.add("is-switching");
         window.clearTimeout(switchTimer);
-        switchTimer = window.setTimeout(() => banner.classList.remove("is-switching"), 220);
+        switchTimer = window.setTimeout(() => banner.classList.remove("is-switching"), 160);
       }
 
       title.textContent = labels[period];
@@ -441,7 +484,7 @@
         ? `${precioInfo.note} · Solo por docena (×${multiplo})`
         : precioInfo.note;
 
-      unitsEl.textContent = `${Number(leader.unidades || 0).toLocaleString("es-CO")} unds.`;
+      unitsEl.textContent = `+ de ${Number(leader.unidades || 0).toLocaleString("es-CO")} unds.`;
       unitsNoteEl.textContent = periodNotes[period] || "unidades netas vendidas";
 
       const detailHref = `producto.html?id=${encodeURIComponent(leader.producto_id)}&origen=supabase`;
@@ -492,12 +535,28 @@
     };
     const restartRotation = () => {
       stopRotation();
+      if (banner.hidden || !esVistaInicioSinFiltros()) return;
       if (availablePeriods.length <= 1 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       banner._bestSellerRotationTimer = window.setInterval(() => {
+        if (banner.hidden || !esVistaInicioSinFiltros()) { stopRotation(); return; }
         if (banner._bestSellerHovered || banner.contains(document.activeElement)) return;
         const current = availablePeriods.indexOf(activePeriod);
         selectPeriod(availablePeriods[(current + 1) % availablePeriods.length], { animate: true });
-      }, 9000);
+      }, 5000);
+    };
+
+    banner._syncVisibility = () => {
+      const visible = esVistaInicioSinFiltros();
+      banner.hidden = !visible;
+      if (visible) {
+        if (mediaLink?.classList.contains("is-video-ready")) {
+          video?.play?.().catch(() => {});
+        }
+        restartRotation();
+      } else {
+        stopRotation();
+        try { video?.pause(); } catch (_) {}
+      }
     };
 
     if (!banner._bestSellerHoverBound) {
@@ -507,10 +566,35 @@
       banner._bestSellerHoverBound = true;
     }
 
-    banner.hidden = false;
+    const visible = esVistaInicioSinFiltros();
+    banner.hidden = !visible;
     selectPeriod(activePeriod, { animate: false });
-    restartRotation();
+    if (visible) restartRotation();
   }
+
+  function sincronizarBannerConFiltros() {
+    const banner = document.getElementById("best-seller-banner");
+    if (!banner) return;
+    if (typeof banner._syncVisibility === "function") {
+      banner._syncVisibility();
+      return;
+    }
+    const visible = esVistaInicioSinFiltros();
+    if (!visible) {
+      banner.hidden = true;
+      return;
+    }
+    if (!banner._bestSellerLoaded) {
+      cargarBannerMasVendido().catch(error => {
+        console.warn("No se pudo cargar el ranking de ventas para el banner:", error.message);
+      });
+    }
+  }
+
+  document.getElementById("catalog-category")?.addEventListener("change", () => window.setTimeout(sincronizarBannerConFiltros, 0));
+  document.getElementById("catalog-subcategory")?.addEventListener("change", () => window.setTimeout(sincronizarBannerConFiltros, 0));
+  document.getElementById("catalog-search")?.addEventListener("input", () => window.setTimeout(sincronizarBannerConFiltros, 0));
+  window.addEventListener("popstate", sincronizarBannerConFiltros);
 
   Promise.all([cargarCategoriasCatalogo(),cargarProductosPublicados()]).catch(error => {
     console.error("No se pudieron cargar los productos publicados desde Supabase:", error);
