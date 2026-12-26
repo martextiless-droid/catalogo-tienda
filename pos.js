@@ -6,7 +6,7 @@
   const $ = id => document.getElementById(id);
   const money = value => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Number(value) || 0);
   const safeText = value => String(value ?? "");
-  const state = { user: null, role: null, posUsers: [], products: [], prices: new Map(), classPrices: new Map(), config: new Map(), stock: new Map(), variants: new Map(), variantStock: new Map(), inventoryEntries: [], entryHistoryError: null, customers: [], categories: [], quotes: [], activeQuoteId: null, cart: new Map(), sales: [], exchanges: [], report: null, expenses: [], expensesError: null, editingExpenseId: null, selectedReturn: null, selectedExchange: null, selectedCancelSale: null, selectedCodSale: null, selectedCreditSale: null, cashExpected: 0, customerCredit: 0, customerLookupRequest: 0, customerSearchRequest: 0, matchedCustomerIdentity: null };
+  const state = { user: null, role: null, posUsers: [], products: [], prices: new Map(), classPrices: new Map(), config: new Map(), stock: new Map(), variants: new Map(), variantStock: new Map(), inventoryEntries: [], entryHistoryError: null, customers: [], categories: [], quotes: [], activeQuoteId: null, cart: new Map(), sales: [], exchanges: [], report: null, balanceSummary: null, expenses: [], expensesError: null, expensesAccountingReady: true, editingExpenseId: null, selectedReturn: null, selectedExchange: null, selectedCancelSale: null, selectedCodSale: null, selectedCreditSale: null, cashExpected: 0, customerCredit: 0, customerLookupRequest: 0, customerSearchRequest: 0, matchedCustomerIdentity: null };
   let customerNameSearchTimer = null;
 
   function status(message, error = false) {
@@ -674,28 +674,1002 @@
     await refreshAll();status(`Precios importados: ${result.precios_importados}. Referencias sin coincidencia: ${result.referencias_no_encontradas}.`);
   }
   function reportTable(title,headers,rows){const section=document.createElement("section");section.className="card report-table-card";const heading=document.createElement("h2");heading.textContent=title;section.append(heading);if(!rows.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="Sin datos para este periodo.";section.append(empty);return section;}const wrap=document.createElement("div");wrap.className="report-table-wrap";const table=document.createElement("table");table.className="report-table";const thead=document.createElement("thead"),headRow=document.createElement("tr");for(const label of headers){const th=document.createElement("th");th.textContent=label;headRow.append(th);}thead.append(headRow);table.append(thead);const tbody=document.createElement("tbody");for(const row of rows){const tr=document.createElement("tr");for(const value of row){const td=document.createElement("td");td.textContent=String(value??"");tr.append(td);}tbody.append(tr);}table.append(tbody);wrap.append(table);section.append(wrap);return section;}
+  const EXPENSE_CATEGORY_DEFAULTS = {
+    compra_mercancia: { naturaleza: "INVENTARIO", puc: "1435", centro: "BODEGA" },
+    arriendo: { naturaleza: "OPEX_FIJO", puc: "5120", centro: "TIENDA" },
+    nomina: { naturaleza: "NOMINA", puc: "5105", centro: "TIENDA" },
+    seguridad_social: { naturaleza: "NOMINA", puc: "2370", centro: "ADMIN" },
+    servicios: { naturaleza: "OPEX_FIJO", puc: "5135", centro: "ADMIN" },
+    transporte: { naturaleza: "OPEX_VAR", puc: "5235", centro: "ONLINE" },
+    empaques: { naturaleza: "OPEX_VAR", puc: "5295", centro: "BODEGA" },
+    comisiones: { naturaleza: "OPEX_VAR", puc: "5295", centro: "ONLINE" },
+    impuestos: { naturaleza: "OPEX_FIJO", puc: "5115", centro: "ADMIN" },
+    mantenimiento: { naturaleza: "OPEX_VAR", puc: "5145", centro: "TIENDA" },
+    compras_menores: { naturaleza: "OPEX_VAR", puc: "5195", centro: "ADMIN" },
+    otro: { naturaleza: "OPEX_VAR", puc: "5195", centro: "ADMIN" }
+  };
+  const NATURE_DEFAULTS = {
+    INVENTARIO: { puc: "1435", centro: "BODEGA" },
+    OPEX_FIJO: { puc: "5135", centro: "ADMIN" },
+    OPEX_VAR: { puc: "5235", centro: "ONLINE" },
+    NOMINA: { puc: "5105", centro: "TIENDA" },
+    BALANCE: { puc: "1305", centro: "ADMIN" }
+  };
+  const SUPPORT_THRESHOLD = 200000;
+
+  function toColombiaDate(value) {
+    if (!value) return "";
+    const str = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const d = new Date(str);
+    if (Number.isNaN(d.getTime())) return str.slice(0, 10);
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(d);
+    const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day}`;
+  }
+
+  function inferExpenseAccounting(item) {
+    const fallback = EXPENSE_CATEGORY_DEFAULTS[item.categoria] || EXPENSE_CATEGORY_DEFAULTS.otro;
+    const soporteTexto = String(item.numero_soporte || "").trim();
+    const soporteVacio = !soporteTexto || /^(no\s*hay|sin\s*soporte|n\/?a|ninguno|pendiente|-+|\.+)$/i.test(soporteTexto);
+    const inferredSupport = soporteVacio
+      ? "PENDIENTE"
+      : /^(fe|fve|fv|fac|sett|fc)\s*[-#]?\s*\d/i.test(soporteTexto)
+        ? "FE"
+        : /(cuenta\s+de\s+cobro|\bcc\b)/i.test(soporteTexto)
+          ? "CUENTA_COBRO"
+          : "COMPROBANTE";
+    return {
+      fecha_contable: item.fecha_contable || item.fecha || "",
+      naturaleza_reporte: item.naturaleza_reporte || fallback.naturaleza,
+      cuenta_puc: item.cuenta_puc || fallback.puc,
+      centro_costo: item.centro_costo || fallback.centro,
+      estado_soporte: item.estado_soporte || inferredSupport,
+      id_referencia: item.id_referencia || `GASTO-${item.id}`
+    };
+  }
+
+  function treasuryAccount(medio, banco) {
+    const cleanBank = String(banco || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").toUpperCase();
+    if (medio === "efectivo") return "CAJA_GENERAL";
+    if (medio === "transferencia") return cleanBank ? `BANCO_${cleanBank}` : "BANCOS";
+    if (medio === "tarjeta") return "DATAFONO_BANCOS";
+    if (medio === "contra_entrega") return "CARTERA_CONTRA_ENTREGA";
+    if (medio === "credito") return "CARTERA_CREDITO";
+    if (medio === "saldo_favor") return "ANTICIPO_CLIENTES";
+    return "TESORERIA_OTROS";
+  }
+
+  function treasuryPuc(medio) {
+    if (medio === "efectivo") return "1105";
+    if (medio === "contra_entrega" || medio === "credito") return "1305";
+    if (medio === "saldo_favor") return "2805";
+    return "1110";
+  }
+
+  function computeLocalBalanceFallback() {
+    let codPending = 0, codCount = 0, creditPending = 0, creditCount = 0;
+    for (const sale of state.sales || []) {
+      if (sale.estado === "anulada") continue;
+      const due = saleReceivables(sale);
+      if (due.codPending > 0) { codPending += due.codPending; codCount++; }
+      if (due.creditPending > 0) { creditPending += due.creditPending; creditCount++; }
+    }
+    return {
+      contra_entrega_pendiente: codPending,
+      ventas_contra_entrega_pendientes: codCount,
+      creditos_pendientes: creditPending,
+      ventas_credito_pendientes: creditCount,
+      cartera_total_pendiente: codPending + creditPending,
+      saldos_favor_clientes: null,
+      clientes_con_saldo_favor: 0,
+      fromFallback: true
+    };
+  }
+
   function renderReport(report){
-    state.report=report;$("export-report").disabled=false;$("report-period").textContent=`Periodo: ${report.desde} a ${report.hasta}. Las ventas anuladas se excluyen de ventas netas y utilidad.${state.expensesError?" Falta ejecutar la migración del paquete para el contador para incluir gastos.":""}`;
+    state.report=report;$("export-report").disabled=false;
+    $("report-period").textContent=`Periodo: ${report.desde} a ${report.hasta}. Las ventas anuladas se excluyen de ventas netas y utilidad.${state.expensesError?" Falta ejecutar la migración de gastos/contabilidad para incluir egresos.":!state.expensesAccountingReady?" Ejecuta supabase-migration-pos-contabilidad-gastos.sql para activar clasificación PUC y cartera completa.":""}`;
     const refs=report.referencias||[],best=[...refs].filter(item=>Number(item.unidades_net)>0).sort((a,b)=>Number(b.unidades_net)-Number(a.unidades_net))[0];
-    const expenseTotal=state.expenses.reduce((sum,item)=>sum+Number(item.monto||0),0);const summary=$("report-summary");summary.replaceChildren();const metrics=[["Ventas registradas",report.ventas],["Ventas anuladas",report.anuladas],["Venta bruta",money(report.venta_bruta)],["Devoluciones",money(report.devoluciones)],["Venta neta",money(report.venta_neta)],["Unidades netas vendidas",report.unidades_net],["Costo de mercancía vendida",money(report.costo_mercancia)],["Utilidad bruta",money(report.utilidad_bruta)],["Gastos pagados registrados",state.expensesError?"Migración pendiente":money(expenseTotal)],["Resultado después de gastos registrados",state.expensesError?"Migración pendiente":money(Number(report.utilidad_bruta||0)-expenseTotal)],["Margen bruto",`${Number(report.margen_porcentaje||0).toLocaleString("es-CO")} %`],["Ticket promedio neto",money(report.ticket_promedio)],["Referencia más vendida",best?`Ref ${best.referencia} · ${best.unidades_net} unid. · ${money(best.utilidad_bruta)} utilidad`:"Sin ventas"],["Inventario actual",`${report.inventario_actual?.unidades||0} unid. · ${money(report.inventario_actual?.valor_costo)}`]];
-    for(const [label,value] of metrics){const card=document.createElement("div");card.className="metric";const span=document.createElement("span"),strong=document.createElement("strong");span.textContent=label;strong.textContent=String(value);card.append(span,strong);summary.append(card);}
-    const breakdown=$("report-breakdown");breakdown.replaceChildren();const products=refs.map(item=>[item.referencia,`${item.nombre||""}${item.categoria?` · ${item.categoria}`:""}`,item.unidades_vendidas, item.unidades_net,money(item.venta_neta),money(item.costo),money(item.utilidad_bruta),`${Number(item.venta_neta)>0?(Number(item.utilidad_bruta)/Number(item.venta_neta)*100).toLocaleString("es-CO",{maximumFractionDigits:1}):"0"} %`]);
+
+    const normalizedExpenses = state.expenses.map(item => ({ ...item, ...inferExpenseAccounting(item) }));
+    const sumByNature = nat => normalizedExpenses.filter(i => i.naturaleza_reporte === nat).reduce((s, i) => s + Number(i.monto || 0), 0);
+    const opexFijo = sumByNature("OPEX_FIJO");
+    const opexVar = sumByNature("OPEX_VAR");
+    const nomina = sumByNature("NOMINA");
+    const comprasInventario = sumByNature("INVENTARIO");
+    const movBalance = sumByNature("BALANCE");
+    const totalOpex = opexFijo + opexVar + nomina;
+    const utilidadBruta = Number(report.utilidad_bruta || 0);
+    const resultadoOperativo = utilidadBruta - totalOpex;
+
+    const pendingSupportItems = normalizedExpenses.filter(i => i.estado_soporte === "PENDIENTE");
+    const pendingSupportTotal = pendingSupportItems.reduce((s, i) => s + Number(i.monto || 0), 0);
+    const highPendingCount = pendingSupportItems.filter(i => Number(i.monto || 0) > SUPPORT_THRESHOLD).length;
+    const balance = state.balanceSummary || computeLocalBalanceFallback();
+
+    const summary=$("report-summary");summary.replaceChildren();
+    const addSectionTitle = text => {
+      const h = document.createElement("div");
+      h.className = "report-section-title";
+      h.textContent = text;
+      summary.append(h);
+    };
+    const addMetrics = list => {
+      for (const [label, value, extraClass] of list) {
+        const card = document.createElement("div");
+        card.className = `metric${extraClass ? ` ${extraClass}` : ""}`;
+        const span = document.createElement("span"), strong = document.createElement("strong");
+        span.textContent = label; strong.textContent = String(value);
+        card.append(span, strong);
+        summary.append(card);
+      }
+    };
+
+    addSectionTitle("Estado de Resultados (P&G del periodo)");
+    addMetrics([
+      ["Ventas registradas / anuladas", `${report.ventas} / ${report.anuladas}`],
+      ["Venta bruta", money(report.venta_bruta)],
+      ["Devoluciones (4175)", money(report.devoluciones)],
+      ["Ventas netas", money(report.venta_neta), "metric-highlight"],
+      ["Costo de mercancía vendida (CMV)", money(report.costo_mercancia)],
+      ["Utilidad bruta", `${money(utilidadBruta)} (${Number(report.margen_porcentaje||0).toLocaleString("es-CO")} %)`, "metric-highlight"],
+      ["OPEX fijo", state.expensesError ? "Migración pendiente" : money(opexFijo)],
+      ["OPEX variable", state.expensesError ? "Migración pendiente" : money(opexVar)],
+      ["Nómina y seguridad social", state.expensesError ? "Migración pendiente" : money(nomina)],
+      ["Resultado operativo (P&G)", state.expensesError ? "Migración pendiente" : money(resultadoOperativo), "metric-highlight"],
+      ["Unidades netas / Ticket prom.", `${report.unidades_net} unds. · ${money(report.ticket_promedio)}`],
+      ["Referencia más vendida", best ? `Ref ${best.referencia} · ${best.unidades_net} unds.` : "Sin ventas"]
+    ]);
+
+    addSectionTitle("Balance, Inventario y Cartera (Informativo — fuera del P&G)");
+    addMetrics([
+      ["Compras de inventario (1435)", state.expensesError ? "Migración pendiente" : money(comprasInventario), "metric-balance"],
+      ["Inventario actual a costo (1435)", `${report.inventario_actual?.unidades||0} unid. · ${money(report.inventario_actual?.valor_costo)}`, "metric-balance"],
+      ["Créditos pendientes (1305)", `${money(balance.creditos_pendientes)} (${balance.ventas_credito_pendientes || 0} ventas)`, "metric-balance"],
+      ["Contra entregas pendientes (1305)", `${money(balance.contra_entrega_pendiente)} (${balance.ventas_contra_entrega_pendientes || 0} ventas)`, "metric-balance"],
+      ["Saldos a favor clientes (2805)", balance.saldos_favor_clientes === null ? "Ejecutar migración SQL" : `${money(balance.saldos_favor_clientes)} (${balance.clientes_con_saldo_favor || 0} clientes)`, "metric-balance"],
+      ["Otros movimientos de balance", state.expensesError ? "Migración pendiente" : money(movBalance), "metric-balance"],
+      ["Soportes PENDIENTES", state.expensesError ? "Migración pendiente" : `${pendingSupportItems.length} mov. · ${money(pendingSupportTotal)}${highPendingCount ? ` (${highPendingCount} > $200k)` : ""}`, pendingSupportItems.length ? "metric-warn" : "metric-balance"]
+    ]);
+
+    const breakdown=$("report-breakdown");breakdown.replaceChildren();
+    const products=refs.map(item=>[item.referencia,`${item.nombre||""}${item.categoria?` · ${item.categoria}`:""}`,item.unidades_vendidas, item.unidades_net,money(item.venta_neta),money(item.costo),money(item.utilidad_bruta),`${Number(item.venta_neta)>0?(Number(item.utilidad_bruta)/Number(item.venta_neta)*100).toLocaleString("es-CO",{maximumFractionDigits:1}):"0"} %`]);
     breakdown.append(reportTable("Desempeño por referencia",["Referencia","Producto","Unidades","Unid. netas","Venta neta","Costo","Utilidad bruta","Margen"],products));
     breakdown.append(reportTable("Referencias menos vendidas (con ventas)",["Referencia","Producto","Unidades netas","Venta neta","Utilidad bruta"],[...refs].filter(item=>Number(item.unidades_net)>0).sort((a,b)=>Number(a.unidades_net)-Number(b.unidades_net)).map(item=>[item.referencia,item.nombre,item.unidades_net,money(item.venta_neta),money(item.utilidad_bruta)])));
     breakdown.append(reportTable("Referencias sin ventas netas",["Referencia","Producto","Categoría","Existencia"],(report.sin_ventas||[]).map(item=>[item.referencia,item.nombre,item.categoria,item.existencia])));
     breakdown.append(reportTable("Medios de pago",["Medio","Valor registrado","Registros"],(report.medios_pago||[]).map(item=>[item.medio==="contra_entrega"?"Contra entrega · pendiente de recaudo":item.medio,money(item.total),item.transacciones])));
     breakdown.append(reportTable("Clientes principales",["Cliente","Documento","Ventas","Venta neta"],(report.clientes||[]).map(item=>[item.cliente,item.documento,item.ventas,money(item.total)])));
     breakdown.append(reportTable("Ventas por día",["Fecha","Ventas","Venta neta","Unidades"],(report.por_dia||[]).map(item=>[item.fecha,item.ventas,money(item.venta_neta),item.unidades])));
-    breakdown.append(reportTable("Gastos registrados",["Fecha","Categoría","Concepto","Proveedor","Soporte","Medio","Valor"],state.expenses.map(item=>[item.fecha,item.categoria,item.concepto,item.tercero,item.numero_soporte,item.medio,money(item.monto)])));
+    breakdown.append(reportTable("Gastos y compras registrados",["Fecha contable","Naturaleza","PUC","Centro","Categoría","Concepto","Proveedor","Soporte","Medio","Valor"],normalizedExpenses.map(item=>[item.fecha_contable,item.naturaleza_reporte,item.cuenta_puc,item.centro_costo,item.categoria,item.concepto,item.tercero||"",`${item.estado_soporte}${item.numero_soporte?` · ${item.numero_soporte}`:""}`,item.medio,money(item.monto)])));
     renderExpenseList();
   }
-  function renderExpenseList(){const list=$("expense-list");list.replaceChildren();if(state.expensesError){const hint=document.createElement("p");hint.className="hint";hint.textContent="Ejecuta la migración del paquete para el contador para activar el registro de gastos.";list.append(hint);return;}if(!state.expenses.length){const hint=document.createElement("p");hint.className="hint";hint.textContent="No hay gastos pagados en este periodo.";list.append(hint);return;}for(const item of state.expenses){const card=document.createElement("article");card.className="sale-card";const row=document.createElement("div");row.className="sale-summary";const title=document.createElement("strong");title.textContent=`${item.fecha} · ${item.concepto}`;const amount=document.createElement("strong");amount.textContent=money(item.monto);const category=document.createElement("small");category.textContent=`${item.categoria}${item.tercero?` · ${item.tercero}`:""}`;const method=document.createElement("small");method.textContent=`${item.medio}${item.banco?` · ${item.banco}`:""}${item.numero_soporte?` · Soporte ${item.numero_soporte}`:""}`;row.append(title,amount,category,method);card.append(row);if(item.nota){const note=document.createElement("p");note.textContent=item.nota;card.append(note);}const actions=document.createElement('div');actions.className='sale-actions';const edit=document.createElement('button');edit.type='button';edit.className='btn btn-secondary btn-small';edit.textContent='Modificar gasto';edit.addEventListener('click',()=>startExpenseEdit(item));actions.append(edit);card.append(actions);list.append(card);}}
+
+  function renderExpenseList(){
+    const list=$("expense-list");list.replaceChildren();
+    if(state.expensesError){const hint=document.createElement("p");hint.className="hint";hint.textContent="Ejecuta la migración contable en Supabase para activar el registro de gastos y compras.";list.append(hint);return;}
+    if(!state.expenses.length){const hint=document.createElement("p");hint.className="hint";hint.textContent="No hay gastos ni compras pagadas en este periodo.";list.append(hint);return;}
+    for(const rawItem of state.expenses){
+      const item = { ...rawItem, ...inferExpenseAccounting(rawItem) };
+      const card=document.createElement("article");card.className="sale-card";
+      const row=document.createElement("div");row.className="sale-summary";
+      const title=document.createElement("strong");title.textContent=`${item.fecha_contable} · ${item.concepto}`;
+      const amount=document.createElement("strong");amount.textContent=money(item.monto);
+      const category=document.createElement("small");category.textContent=`${item.categoria}${item.tercero?` · ${item.tercero}`:""}${item.documento_tercero?` (${item.documento_tercero})`:""}`;
+      const method=document.createElement("small");method.textContent=`${item.medio}${item.banco?` · ${item.banco}`:""}${item.numero_soporte?` · ${item.numero_soporte}`:""}`;
+      row.append(title,amount,category,method);card.append(row);
+
+      const badges=document.createElement("div");badges.className="expense-badges";
+      const natBadge=document.createElement("span");natBadge.className=`expense-badge nature-${item.naturaleza_reporte}`;natBadge.textContent=item.naturaleza_reporte;
+      const pucBadge=document.createElement("span");pucBadge.className="expense-badge";pucBadge.textContent=`PUC ${item.cuenta_puc}`;
+      const ccBadge=document.createElement("span");ccBadge.className="expense-badge";ccBadge.textContent=item.centro_costo;
+      const isHighPending = item.estado_soporte === "PENDIENTE" && Number(item.monto || 0) > SUPPORT_THRESHOLD;
+      const supBadge=document.createElement("span");supBadge.className=`expense-badge support-${isHighPending ? "PENDIENTE-HIGH" : item.estado_soporte}`;
+      supBadge.textContent=isHighPending ? "Soporte PENDIENTE (> $200k)" : `Soporte: ${item.estado_soporte}`;
+      badges.append(natBadge,pucBadge,ccBadge,supBadge);
+      if(item.id_referencia){const refBadge=document.createElement("span");refBadge.className="expense-badge";refBadge.textContent=`Ref: ${item.id_referencia}`;badges.append(refBadge);}
+      card.append(badges);
+
+      if(item.nota){const note=document.createElement("p");note.textContent=item.nota;card.append(note);}
+      const actions=document.createElement('div');actions.className='sale-actions';
+      const edit=document.createElement('button');edit.type='button';edit.className='btn btn-secondary btn-small';edit.textContent='Modificar movimiento';
+      edit.addEventListener('click',()=>startExpenseEdit(item));
+      actions.append(edit);card.append(actions);list.append(card);
+    }
+  }
+
+  function updateExpenseSupportWarning(){
+    const box=$("expense-support-warning");if(!box)return;
+    const statusVal=$("expense-support-status")?.value||"";
+    const amount=Number($("expense-amount")?.value)||0;
+    const doc=($("expense-third-party-document")?.value||"").trim();
+    if(statusVal==="PENDIENTE" && amount>SUPPORT_THRESHOLD){
+      box.hidden=false;box.classList.add("is-high");
+      box.textContent=`Advertencia contable: este movimiento supera ${money(SUPPORT_THRESHOLD)} y tiene estado de soporte PENDIENTE. Puedes guardarlo ahora, pero solicita factura electrónica (FE) o cuenta de cobro para soportar el gasto/compra ante el contador.`;
+      return;
+    }
+    if(statusVal==="PENDIENTE"){
+      box.hidden=false;box.classList.remove("is-high");
+      box.textContent=`Soporte marcado como PENDIENTE.${!doc?" Recuerda completar también el documento/NIT del proveedor cuando lo tengas.":""} Podrás editar este registro cuando llegue el soporte definitivo.`;
+      return;
+    }
+    box.hidden=true;box.classList.remove("is-high");box.textContent="";
+  }
+
+  function applyExpenseCategoryDefaults({ force = false } = {}){
+    const cat=$("expense-category")?.value||"";
+    const preset=EXPENSE_CATEGORY_DEFAULTS[cat];
+    if(!preset)return;
+    if(force || !$("expense-nature").dataset.userEdited){$("expense-nature").value=preset.naturaleza;}
+    if(force || !$("expense-puc").dataset.userEdited){$("expense-puc").value=preset.puc;}
+    if(force || !$("expense-cost-center").dataset.userEdited){$("expense-cost-center").value=preset.centro;}
+  }
+
+  function applyExpenseNatureDefaults(){
+    const nat=$("expense-nature")?.value||"";
+    const preset=NATURE_DEFAULTS[nat];
+    if(!preset)return;
+    if(!$("expense-puc").dataset.userEdited){$("expense-puc").value=preset.puc;}
+    if(!$("expense-cost-center").dataset.userEdited){$("expense-cost-center").value=preset.centro;}
+  }
+
   function toggleExpensePaymentFields(){const transfer=$("expense-method").value==="transferencia";$("expense-transfer-fields").hidden=!transfer;$("expense-bank").required=transfer;$("expense-payment-reference").required=transfer;}
-  function resetExpenseEditor(){state.editingExpenseId=null;$('expense-form').reset();$('expense-method').disabled=false;$('expense-edit-hint').hidden=true;$('cancel-expense-edit').hidden=true;$('save-expense').textContent='Registrar gasto pagado';const today=new Date();$('expense-date').value=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;toggleExpensePaymentFields();}
-  function startExpenseEdit(item){state.editingExpenseId=item.id;$('expense-date').value=item.fecha;$('expense-category').value=item.categoria;$('expense-concept').value=item.concepto;$('expense-amount').value=String(item.monto);$('expense-third-party').value=item.tercero||'';$('expense-third-party-document').value=item.documento_tercero||'';$('expense-support').value=item.numero_soporte||'';$('expense-method').value=item.medio;$('expense-method').disabled=true;$('expense-bank').value=item.banco||'';$('expense-payment-reference').value=item.referencia_pago||'';$('expense-note').value=item.nota||'';$('expense-edit-hint').hidden=false;$('cancel-expense-edit').hidden=false;$('save-expense').textContent='Guardar cambios';toggleExpensePaymentFields();$('expense-form').scrollIntoView({behavior:'smooth',block:'center'});$('expense-date').focus();}
-  async function saveExpense(event){event.preventDefault();const button=$("save-expense");button.disabled=true;const editing=state.editingExpenseId!==null,fields={p_fecha:$('expense-date').value,p_categoria:$('expense-category').value,p_concepto:$('expense-concept').value.trim(),p_monto:Number($('expense-amount').value),p_tercero:$('expense-third-party').value.trim()||null,p_documento_tercero:$('expense-third-party-document').value.trim()||null,p_numero_soporte:$('expense-support').value.trim()||null,p_banco:$('expense-method').value==='transferencia'?$('expense-bank').value.trim():null,p_referencia_pago:$('expense-method').value==='transferencia'?$('expense-payment-reference').value.trim():null,p_nota:$('expense-note').value.trim()||null};const {data,error}=editing?await db.rpc('pos_actualizar_gasto',{p_id:state.editingExpenseId,...fields}):await db.rpc('pos_registrar_gasto',{...fields,p_medio:$('expense-method').value});button.disabled=false;if(error){status(`No se pudo ${editing?'modificar':'registrar'} el gasto: ${error.message}${error.code==='PGRST202'?'. Ejecuta la migración para editar gastos en Supabase.':''}`,true);return;}resetExpenseEditor();await refreshCash();await runReport();status(editing?'Gasto actualizado. El movimiento de caja vinculado también quedó actualizado.':`Gasto de ${money(data?.monto)} registrado para el reporte.`);}
-  async function runReport(){const from=$("report-from").value,to=$("report-to").value;if(!from||!to||to<from){status("Selecciona un rango de fechas válido.",true);return;}$("run-report").disabled=true;status("Generando reporte del periodo…");const {data,error}=await db.rpc("pos_reporte_ventas",{p_desde:from,p_hasta:to});$("run-report").disabled=false;if(error){status(`No se pudo generar el reporte: ${error.message}. Comprueba que ejecutaste la migración de reportes en Supabase.`,true);return;}const expenses=await db.from("pos_gastos").select("id,fecha,categoria,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en").gte("fecha",from).lte("fecha",to).order("fecha",{ascending:false});state.expensesError=expenses.error?.message||null;state.expenses=expenses.error?[]:expenses.data||[];renderReport(data||{});status("");}
-  async function exportAccountantPackage(){const from=$("report-from").value,to=$("report-to").value;if(!from||!to||to<from){status("Selecciona un rango de fechas válido.",true);return;}if(!state.report||state.report.desde!==from||state.report.hasta!==to){await runReport();if(!state.report||state.report.desde!==from||state.report.hasta!==to)return;}const button=$("export-accountant");button.disabled=true;status("Preparando movimientos y soportes del periodo…");const next=new Date(`${to}T00:00:00-05:00`);next.setUTCDate(next.getUTCDate()+1);const lower=`${from}T00:00:00-05:00`,upper=next.toISOString();async function fetchAll(queryFactory){const rows=[];for(let start=0;;start+=1000){const result=await queryFactory().range(start,start+999);if(result.error)throw result.error;rows.push(...(result.data||[]));if((result.data||[]).length<1000)break;}return rows;}const timeRange=(table,columns,dateField)=>()=>db.from(table).select(columns).gte(dateField,lower).lt(dateField,upper).order(dateField,{ascending:true});const tasks=[fetchAll(timeRange("pos_ventas","id,numero,estado,cliente_nombre,cliente_documento,total,envio_cobrado,creada_en,anulada_en,motivo_anulacion,nota_anulacion,pos_venta_items(*),pos_pagos(*),pos_recaudos_contra_entrega(*),pos_recaudos_credito(*)","creada_en")),fetchAll(timeRange("pos_devoluciones","id,venta_id,valor,motivo,nota,creada_en,pos_devolucion_items(venta_item_id,cantidad,reintegrar_inventario,valor_linea)","creada_en")),fetchAll(timeRange("pos_movimientos_caja","id,caja_id,tipo,direccion,monto,venta_id,gasto_id,nota,creado_en","creado_en")),fetchAll(timeRange("pos_movimientos_inventario","id,producto_id,variante_id,tipo,cantidad,venta_id,nota,creado_en","creado_en")),fetchAll(timeRange("pos_movimientos_cuenta_cliente","id,cliente_id,tipo,monto,medio,banco,referencia_pago,venta_id,nota,creado_en","creado_en")),fetchAll(()=>db.from("pos_gastos").select("id,fecha,categoria,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en,caja_movimiento_id").gte("fecha",from).lte("fecha",to).order("fecha",{ascending:true}))];let datasets;try{datasets=await Promise.all(tasks);}catch(error){button.disabled=false;status(`No se pudo armar el archivo: ${error.message}. Confirma que ejecutaste la migración del paquete para el contador.`,true);return;}const [sales,returns,cash,inventory,accounts,expenses]=datasets;const columns=["Tipo de registro","ID","Fecha del movimiento","Fecha de registro","Documento de referencia","Estado o categoría","Cliente o tercero","Documento cliente o tercero","Referencia de producto","Descripción","Unidades","Precio unitario","Costo unitario","Valor","Medio de pago","Banco","Número de soporte","Observación","ID relacionado"];const rows=[columns];const add=(type,values={})=>rows.push([type,values.id,values.date,values.created,values.document,values.status,values.party,values.partyDoc,values.reference,values.description,values.quantity,values.price,values.cost,values.amount,values.method,values.bank,values.support,values.note,values.related]);for(const [key,value] of Object.entries({desde:from,hasta:to,ventas:state.report?.ventas,anuladas:state.report?.anuladas,venta_bruta:state.report?.venta_bruta,devoluciones:state.report?.devoluciones,venta_neta:state.report?.venta_neta,costo_mercancia:state.report?.costo_mercancia,utilidad_bruta:state.report?.utilidad_bruta,gastos_pagados:expenses.reduce((sum,item)=>sum+Number(item.monto||0),0)}))add("Resumen",{description:key,amount:value});const saleById=new Map(sales.map(item=>[item.id,item]));for(const sale of sales){add("Venta",{id:sale.id,date:sale.creada_en,document:sale.numero,status:sale.estado,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,amount:sale.total,note:sale.estado==="anulada"?`${sale.motivo_anulacion||""} ${sale.nota_anulacion||""}`.trim():""});for(const item of sale.pos_venta_items||[])add("Detalle de venta",{id:item.id,date:sale.creada_en,document:sale.numero,status:sale.estado,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,reference:item.referencia,description:item.nombre,quantity:item.cantidad,price:item.precio_unitario,cost:item.costo_unitario,amount:item.total_linea,related:sale.id});for(const payment of sale.pos_pagos||[])add("Pago de venta",{id:payment.id,date:payment.registrado_en,document:sale.numero,status:sale.estado,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,amount:payment.valor,method:payment.medio,bank:payment.banco,support:payment.referencia_pago,note:payment.medio==="efectivo"?`Recibido ${payment.valor_recibido||payment.valor}; cambio ${payment.cambio||0}`:"",related:sale.id});for(const collection of sale.pos_recaudos_contra_entrega||[])add("Recaudo contra entrega",{id:collection.id,date:collection.creado_en,document:sale.numero,status:sale.estado,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,amount:collection.monto,method:collection.medio,bank:collection.banco,support:collection.referencia,related:sale.id});for(const collection of sale.pos_recaudos_credito||[])add("Abono de venta a crédito",{id:collection.id,date:collection.creado_en,document:sale.numero,status:sale.estado,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,amount:collection.monto,method:collection.medio,bank:collection.banco,support:collection.referencia,related:sale.id});if(Number(sale.envio_cobrado)>0)add("Envío pagado",{date:sale.creada_en,document:sale.numero,party:sale.cliente_nombre,partyDoc:sale.cliente_documento,amount:sale.envio_cobrado,method:sale.envio_medio,bank:sale.envio_banco,support:sale.envio_referencia,related:sale.id});}for(const item of returns){const sale=saleById.get(item.venta_id);add("Devolución",{id:item.id,date:item.creada_en,document:sale?.numero,status:item.motivo,party:sale?.cliente_nombre,partyDoc:sale?.cliente_documento,amount:item.valor,note:item.nota,related:item.venta_id});for(const line of item.pos_devolucion_items||[])add("Detalle de devolución",{id:item.id,date:item.creada_en,document:sale?.numero,status:`Reingresó a inventario: ${line.reintegrar_inventario?"Sí":"No"}`,quantity:line.cantidad,amount:line.valor_linea,related:line.venta_item_id});}for(const item of cash)add("Movimiento de caja",{id:item.id,date:item.creado_en,document:item.venta_id,status:`${item.direccion} · ${item.tipo}`,amount:item.monto,note:item.nota,related:item.gasto_id||item.venta_id});for(const item of inventory){const product=state.products.find(value=>value.id===item.producto_id),variant=(state.variants.get(item.producto_id)||[]).find(value=>value.id===item.variante_id);add("Movimiento de inventario",{id:item.id,date:item.creado_en,status:item.tipo,reference:product?.referencia||item.producto_id,description:`${product?.nombre||""}${variant?` · ${[variant.color,variant.talla].filter(Boolean).join(" · ")}`:""}`,quantity:item.cantidad,note:item.nota,related:item.venta_id});}const customers=new Map(state.customers.map(item=>[item.id,item]));for(const item of accounts){const customer=customers.get(item.cliente_id);add("Movimiento cuenta cliente",{id:item.id,date:item.creado_en,status:item.tipo,party:customer?.nombre,partyDoc:customer?.documento,amount:item.monto,method:item.medio,bank:item.banco,support:item.referencia_pago,note:item.nota,related:item.venta_id});}for(const item of expenses)add("Gasto pagado",{id:item.id,date:item.fecha,created:item.creado_en,status:item.categoria,party:item.tercero,partyDoc:item.documento_tercero,description:item.concepto,amount:item.monto,method:item.medio,bank:item.banco,support:item.numero_soporte,note:item.nota,related:item.caja_movimiento_id});const safe=value=>{if(typeof value==="string"&&/^[\s]*[=+@-]/.test(value))value="'"+value;return `"${String(value??"").replaceAll('"','""')}"`;};const csv="\uFEFF"+rows.map(row=>row.map(safe).join(";")).join("\r\n"),blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=`movimientos-contador-${from}-${to}.csv`;link.click();URL.revokeObjectURL(url);button.disabled=false;status(`Archivo para el contador descargado: ${rows.length-1} filas de movimientos.`);}
+  function resetExpenseEditor(){
+    state.editingExpenseId=null;$('expense-form').reset();$('expense-method').disabled=false;
+    $('expense-edit-hint').hidden=true;$('cancel-expense-edit').hidden=true;
+    $('save-expense').textContent='Registrar movimiento pagado';
+    delete $('expense-nature').dataset.userEdited;delete $('expense-puc').dataset.userEdited;delete $('expense-cost-center').dataset.userEdited;
+    const today=new Date();$('expense-date').value=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+    toggleExpensePaymentFields();updateExpenseSupportWarning();
+  }
+  function startExpenseEdit(rawItem){
+    const item = { ...rawItem, ...inferExpenseAccounting(rawItem) };
+    state.editingExpenseId=item.id;
+    $('expense-date').value=item.fecha_contable||item.fecha;
+    $('expense-category').value=item.categoria;
+    $('expense-nature').value=item.naturaleza_reporte;
+    $('expense-puc').value=item.cuenta_puc;
+    $('expense-cost-center').value=item.centro_costo;
+    $('expense-nature').dataset.userEdited="true";
+    $('expense-puc').dataset.userEdited="true";
+    $('expense-cost-center').dataset.userEdited="true";
+    $('expense-concept').value=item.concepto;
+    $('expense-amount').value=String(item.monto);
+    $('expense-third-party').value=item.tercero||'';
+    $('expense-third-party-document').value=item.documento_tercero||'';
+    $('expense-support-status').value=item.estado_soporte||'PENDIENTE';
+    $('expense-support').value=item.numero_soporte||'';
+    $('expense-reference-id').value=item.id_referencia||'';
+    $('expense-method').value=item.medio;$('expense-method').disabled=true;
+    $('expense-bank').value=item.banco||'';$('expense-payment-reference').value=item.referencia_pago||'';
+    $('expense-note').value=item.nota||'';
+    $('expense-edit-hint').hidden=false;$('cancel-expense-edit').hidden=false;
+    $('save-expense').textContent='Guardar cambios';
+    toggleExpensePaymentFields();updateExpenseSupportWarning();
+    $('expense-form').scrollIntoView({behavior:'smooth',block:'center'});$('expense-date').focus();
+  }
+  async function saveExpense(event){
+    event.preventDefault();
+    const button=$("save-expense");button.disabled=true;
+    const editing=state.editingExpenseId!==null;
+    const fechaContable=$('expense-date').value;
+    const baseFields={
+      p_fecha:fechaContable,
+      p_categoria:$('expense-category').value,
+      p_concepto:$('expense-concept').value.trim(),
+      p_monto:Number($('expense-amount').value),
+      p_tercero:$('expense-third-party').value.trim()||null,
+      p_documento_tercero:$('expense-third-party-document').value.trim()||null,
+      p_numero_soporte:$('expense-support').value.trim()||null,
+      p_banco:$('expense-method').value==='transferencia'?$('expense-bank').value.trim():null,
+      p_referencia_pago:$('expense-method').value==='transferencia'?$('expense-payment-reference').value.trim():null,
+      p_nota:$('expense-note').value.trim()||null
+    };
+    const accountingFields={
+      p_naturaleza_reporte:$('expense-nature').value,
+      p_cuenta_puc:$('expense-puc').value.trim(),
+      p_centro_costo:$('expense-cost-center').value,
+      p_estado_soporte:$('expense-support-status').value,
+      p_id_referencia:$('expense-reference-id').value.trim()||null,
+      p_fecha_contable:fechaContable
+    };
+    let result = editing
+      ? await db.rpc('pos_actualizar_gasto',{p_id:state.editingExpenseId,...baseFields,...accountingFields})
+      : await db.rpc('pos_registrar_gasto',{...baseFields,...accountingFields,p_medio:$('expense-method').value});
+    if(result.error && result.error.code==='PGRST202'){
+      // Fallback a firma anterior si aún no se ejecutó supabase-migration-pos-contabilidad-gastos.sql
+      result = editing
+        ? await db.rpc('pos_actualizar_gasto',{p_id:state.editingExpenseId,...baseFields})
+        : await db.rpc('pos_registrar_gasto',{...baseFields,p_medio:$('expense-method').value});
+    }
+    const {data,error}=result;
+    button.disabled=false;
+    if(error){status(`No se pudo ${editing?'modificar':'registrar'} el movimiento: ${error.message}${error.code==='PGRST202'?'. Ejecuta supabase-migration-pos-contabilidad-gastos.sql en Supabase.':''}`,true);return;}
+    const wasHighPending = accountingFields.p_estado_soporte==='PENDIENTE' && baseFields.p_monto>SUPPORT_THRESHOLD;
+    resetExpenseEditor();await refreshCash();await runReport();
+    status((editing?'Movimiento actualizado. El registro de caja vinculado también quedó actualizado.':`Movimiento de ${money(data?.monto)} registrado (${accountingFields.p_naturaleza_reporte} · PUC ${accountingFields.p_cuenta_puc}).`)+(wasHighPending?' Recuerda adjuntar el soporte definitivo cuando lo recibas.':''));
+  }
+
+  async function runReport(){
+    const from=$("report-from").value,to=$("report-to").value;
+    if(!from||!to||to<from){status("Selecciona un rango de fechas válido.",true);return;}
+    $("run-report").disabled=true;status("Generando reporte del periodo…");
+    const {data,error}=await db.rpc("pos_reporte_ventas",{p_desde:from,p_hasta:to});
+    $("run-report").disabled=false;
+    if(error){status(`No se pudo generar el reporte: ${error.message}. Comprueba que ejecutaste la migración de reportes en Supabase.`,true);return;}
+
+    let expenses = await db.from("pos_gastos")
+      .select("id,fecha,fecha_contable,categoria,naturaleza_reporte,cuenta_puc,centro_costo,estado_soporte,id_referencia,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en")
+      .gte("fecha_contable",from).lte("fecha_contable",to)
+      .order("fecha_contable",{ascending:false});
+    if(expenses.error && (expenses.error.code==="42703" || String(expenses.error.message||"").includes("fecha_contable"))){
+      state.expensesAccountingReady=false;
+      expenses = await db.from("pos_gastos")
+        .select("id,fecha,categoria,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en")
+        .gte("fecha",from).lte("fecha",to)
+        .order("fecha",{ascending:false});
+    } else {
+      state.expensesAccountingReady=!expenses.error;
+    }
+    state.expensesError=expenses.error?.message||null;
+    state.expenses=expenses.error?[]:expenses.data||[];
+
+    const balanceRes = await db.rpc("pos_resumen_cartera_balance");
+    state.balanceSummary = balanceRes.error ? null : balanceRes.data;
+
+    renderReport(data||{});status("");
+  }
+
+  async function exportAccountantPackage(){
+    const from=$("report-from").value,to=$("report-to").value;
+    if(!from||!to||to<from){status("Selecciona un rango de fechas válido.",true);return;}
+    if(!state.report||state.report.desde!==from||state.report.hasta!==to){await runReport();if(!state.report||state.report.desde!==from||state.report.hasta!==to)return;}
+    const button=$("export-accountant");button.disabled=true;status("Preparando asientos en partida doble para el contador…");
+    const next=new Date(`${to}T00:00:00-05:00`);next.setUTCDate(next.getUTCDate()+1);
+    const lower=`${from}T00:00:00-05:00`,upper=next.toISOString();
+    async function fetchAll(queryFactory){
+      const rows=[];
+      for(let start=0;;start+=1000){
+        const result=await queryFactory().range(start,start+999);
+        if(result.error)throw result.error;
+        rows.push(...(result.data||[]));
+        if((result.data||[]).length<1000)break;
+      }
+      return rows;
+    }
+    const timeRange=(table,columns,dateField)=>()=>db.from(table).select(columns).gte(dateField,lower).lt(dateField,upper).order(dateField,{ascending:true});
+    const fetchExpenses = async () => {
+      try {
+        return await fetchAll(()=>db.from("pos_gastos")
+          .select("id,fecha,fecha_contable,categoria,naturaleza_reporte,cuenta_puc,centro_costo,estado_soporte,id_referencia,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en,caja_movimiento_id")
+          .gte("fecha_contable",from).lte("fecha_contable",to).order("fecha_contable",{ascending:true}));
+      } catch (err) {
+        if (err?.code === "42703" || String(err?.message || "").includes("fecha_contable")) {
+          return await fetchAll(()=>db.from("pos_gastos")
+            .select("id,fecha,categoria,concepto,tercero,documento_tercero,numero_soporte,monto,medio,banco,referencia_pago,nota,creado_en,caja_movimiento_id")
+            .gte("fecha",from).lte("fecha",to).order("fecha",{ascending:true}));
+        }
+        throw err;
+      }
+    };
+    const tasks=[
+      fetchAll(timeRange("pos_ventas","id,numero,estado,cliente_nombre,cliente_documento,tipo_entrega,total,envio_cobrado,envio_medio,envio_banco,envio_referencia,creada_en,anulada_en,motivo_anulacion,nota_anulacion,inventario_reintegrado,efectivo_reembolsado,pos_venta_items(*),pos_pagos(*)","creada_en")),
+      fetchAll(timeRange("pos_devoluciones","id,venta_id,valor,motivo,nota,creada_en,pos_devolucion_items(venta_item_id,cantidad,reintegrar_inventario,valor_linea)","creada_en")),
+      fetchAll(timeRange("pos_movimientos_caja","id,caja_id,tipo,direccion,monto,venta_id,gasto_id,nota,creado_en","creado_en")),
+      fetchAll(timeRange("pos_movimientos_cuenta_cliente","id,cliente_id,tipo,monto,medio,banco,referencia_pago,venta_id,movimiento_reversado_id,nota,creado_en","creado_en")),
+      fetchExpenses(),
+      fetchAll(timeRange("pos_recaudos_contra_entrega","id,venta_id,monto,medio,banco,referencia,creado_en,pos_ventas(id,numero,cliente_nombre,cliente_documento)","creado_en")).catch(()=>[]),
+      fetchAll(timeRange("pos_recaudos_credito","id,venta_id,monto,medio,banco,referencia,creado_en,pos_ventas(id,numero,cliente_nombre,cliente_documento,tipo_entrega)","creado_en")).catch(()=>[])
+    ];
+    let datasets;
+    try{datasets=await Promise.all(tasks);}catch(error){
+      // Fallback si pos_movimientos_cuenta_cliente no tiene movimiento_reversado_id
+      try{
+        datasets=await Promise.all([
+          tasks[0],tasks[1],tasks[2],
+          fetchAll(timeRange("pos_movimientos_cuenta_cliente","id,cliente_id,tipo,monto,medio,banco,referencia_pago,venta_id,nota,creado_en","creado_en")),
+          fetchExpenses(),
+          tasks[5],tasks[6]
+        ]);
+      }catch(innerError){
+        button.disabled=false;
+        status(`No se pudo armar el archivo: ${innerError.message}. Confirma que ejecutaste las migraciones contables en Supabase.`,true);
+        return;
+      }
+    }
+    const [sales,returns,cash,accounts,expenses,codCollections,creditCollections]=datasets;
+    const columns=["id_movimiento","fecha_contable","tipo_doc","tercero_nombre","tercero_id","cuenta_puc","naturaleza_reporte","centro_costo","cuenta_tesoreria","debito","credito","estado_soporte","id_referencia"];
+    const rows=[columns];
+    let totalDebito=0,totalCredito=0;
+    const fmtNum = n => { const v = Math.round((Number(n) || 0) * 100) / 100; return v ? String(v) : "0"; };
+    const pushLine = entry => {
+      const deb = Math.round((Number(entry.debito) || 0) * 100) / 100;
+      const cred = Math.round((Number(entry.credito) || 0) * 100) / 100;
+      if (deb === 0 && cred === 0) return;
+      totalDebito += deb;
+      totalCredito += cred;
+      rows.push([
+        entry.id_movimiento || "",
+        entry.fecha_contable || "",
+        entry.tipo_doc || "",
+        entry.tercero_nombre || "",
+        entry.tercero_id || "",
+        entry.cuenta_puc || "",
+        entry.naturaleza_reporte || "",
+        entry.centro_costo || "ADMIN",
+        entry.cuenta_tesoreria || "NO_APLICA",
+        fmtNum(deb),
+        fmtNum(cred),
+        entry.estado_soporte || "COMPROBANTE",
+        entry.id_referencia || ""
+      ]);
+    };
+
+    const saleById = new Map(sales.map(s => [s.id, s]));
+    const saleItemById = new Map();
+    for (const s of sales) for (const it of s.pos_venta_items || []) saleItemById.set(it.id, it);
+    const customers = new Map(state.customers.map(c => [c.id, c]));
+
+    // 1. VENTAS + CMV + ANULACIONES (conservando la venta original y referenciando id_referencia)
+    for (const sale of sales) {
+      const saleDoc = sale.numero || `V-${sale.id}`;
+      const saleDate = toColombiaDate(sale.creada_en);
+      const costCenter = sale.tipo_entrega && sale.tipo_entrega !== "recoge_cliente" ? "ONLINE" : "TIENDA";
+      const party = sale.cliente_nombre || "Clientes varios";
+      const partyId = sale.cliente_documento || "";
+      const shipping = Number(sale.envio_cobrado) || 0;
+      const payments = (sale.pos_pagos || []).filter(p => Number(p.valor) > 0);
+      let paySeq = 0;
+      let totalPayDebits = 0;
+
+      for (const pay of payments) {
+        paySeq++;
+        const val = Number(pay.valor) || 0;
+        totalPayDebits += val;
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-P${paySeq}`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: treasuryPuc(pay.medio),
+          naturaleza_reporte: "BALANCE",
+          centro_costo: costCenter,
+          cuenta_tesoreria: treasuryAccount(pay.medio, pay.banco),
+          debito: val,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+      if (shipping > 0) {
+        totalPayDebits += shipping;
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-ENV-D`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: treasuryPuc(sale.envio_medio || "efectivo"),
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "ONLINE",
+          cuenta_tesoreria: treasuryAccount(sale.envio_medio || "efectivo", sale.envio_banco),
+          debito: shipping,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+      const saleTotal = Number(sale.total) || totalPayDebits;
+      if (saleTotal > totalPayDebits) {
+        const diff = saleTotal - totalPayDebits;
+        totalPayDebits += diff;
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-CAR-D`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "1305",
+          naturaleza_reporte: "BALANCE",
+          centro_costo: costCenter,
+          cuenta_tesoreria: "CARTERA_PENDIENTE",
+          debito: diff,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+      const merchIncome = Math.max(0, totalPayDebits - shipping);
+      if (merchIncome > 0) {
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-ING-C`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "4135",
+          naturaleza_reporte: "INGRESO",
+          centro_costo: costCenter,
+          cuenta_tesoreria: "NO_APLICA",
+          debito: 0,
+          credito: merchIncome,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+      if (shipping > 0) {
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-ENV-C`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "4235",
+          naturaleza_reporte: "INGRESO",
+          centro_costo: "ONLINE",
+          cuenta_tesoreria: "NO_APLICA",
+          debito: 0,
+          credito: shipping,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+
+      // Costo de mercancía vendida (CMV 6135 Débito vs Inventario 1435 Crédito)
+      const cmv = (sale.pos_venta_items || []).reduce((sum, item) => sum + ((Number(item.cantidad) || 0) * (Number(item.costo_unitario) || 0)), 0);
+      if (cmv > 0) {
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-CMV-D`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "6135",
+          naturaleza_reporte: "CMV",
+          centro_costo: costCenter,
+          cuenta_tesoreria: "NO_APLICA",
+          debito: cmv,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+        pushLine({
+          id_movimiento: `VTA-${sale.id}-INV-C`,
+          fecha_contable: saleDate,
+          tipo_doc: "VENTA",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "1435",
+          naturaleza_reporte: "INVENTARIO",
+          centro_costo: "BODEGA",
+          cuenta_tesoreria: "NO_APLICA",
+          debito: 0,
+          credito: cmv,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+
+      // Si fue anulada: conservar asiento original y emitir reversión con id_referencia = saleDoc
+      if (sale.estado === "anulada") {
+        const cancelDate = toColombiaDate(sale.anulada_en || sale.creada_en);
+        const reverseTotal = payments.reduce((sum, p) => sum + (Number(p.valor) || 0), 0);
+        if (reverseTotal > 0) {
+          pushLine({
+            id_movimiento: `ANU-${sale.id}-REV-D`,
+            fecha_contable: cancelDate,
+            tipo_doc: "ANULACION_VENTA",
+            tercero_nombre: party,
+            tercero_id: partyId,
+            cuenta_puc: "4175",
+            naturaleza_reporte: "INGRESO",
+            centro_costo: costCenter,
+            cuenta_tesoreria: "NO_APLICA",
+            debito: reverseTotal,
+            credito: 0,
+            estado_soporte: "COMPROBANTE",
+            id_referencia: saleDoc
+          });
+          let rSeq = 0;
+          for (const pay of payments) {
+            rSeq++;
+            pushLine({
+              id_movimiento: `ANU-${sale.id}-P${rSeq}-C`,
+              fecha_contable: cancelDate,
+              tipo_doc: "ANULACION_VENTA",
+              tercero_nombre: party,
+              tercero_id: partyId,
+              cuenta_puc: treasuryPuc(pay.medio),
+              naturaleza_reporte: "BALANCE",
+              centro_costo: costCenter,
+              cuenta_tesoreria: treasuryAccount(pay.medio, pay.banco),
+              debito: 0,
+              credito: Number(pay.valor) || 0,
+              estado_soporte: "COMPROBANTE",
+              id_referencia: saleDoc
+            });
+          }
+        }
+        if (sale.inventario_reintegrado && cmv > 0) {
+          pushLine({
+            id_movimiento: `ANU-${sale.id}-INV-D`,
+            fecha_contable: cancelDate,
+            tipo_doc: "ANULACION_VENTA",
+            tercero_nombre: party,
+            tercero_id: partyId,
+            cuenta_puc: "1435",
+            naturaleza_reporte: "INVENTARIO",
+            centro_costo: "BODEGA",
+            cuenta_tesoreria: "NO_APLICA",
+            debito: cmv,
+            credito: 0,
+            estado_soporte: "COMPROBANTE",
+            id_referencia: saleDoc
+          });
+          pushLine({
+            id_movimiento: `ANU-${sale.id}-CMV-C`,
+            fecha_contable: cancelDate,
+            tipo_doc: "ANULACION_VENTA",
+            tercero_nombre: party,
+            tercero_id: partyId,
+            cuenta_puc: "6135",
+            naturaleza_reporte: "CMV",
+            centro_costo: costCenter,
+            cuenta_tesoreria: "NO_APLICA",
+            debito: 0,
+            credito: cmv,
+            estado_soporte: "COMPROBANTE",
+            id_referencia: saleDoc
+          });
+        }
+      }
+    }
+
+    // 1B. RECAUDOS CONTRA ENTREGA Y ABONOS DE CRÉDITO RECIBIDOS EN EL PERIODO (incluye ventas de periodos anteriores)
+    for (const rec of codCollections || []) {
+      const recDate = toColombiaDate(rec.creado_en);
+      const val = Number(rec.monto) || 0;
+      const saleInfo = rec.pos_ventas || saleById.get(rec.venta_id);
+      const saleDoc = saleInfo?.numero || `V-${rec.venta_id}`;
+      const party = saleInfo?.cliente_nombre || "Clientes varios";
+      const partyId = saleInfo?.cliente_documento || "";
+      pushLine({
+        id_movimiento: `RCE-${rec.id}-D`,
+        fecha_contable: recDate,
+        tipo_doc: "RECAUDO_CE",
+        tercero_nombre: party,
+        tercero_id: partyId,
+        cuenta_puc: treasuryPuc(rec.medio),
+        naturaleza_reporte: "BALANCE",
+        centro_costo: "ONLINE",
+        cuenta_tesoreria: treasuryAccount(rec.medio, rec.banco),
+        debito: val,
+        credito: 0,
+        estado_soporte: rec.referencia ? "COMPROBANTE" : "PENDIENTE",
+        id_referencia: saleDoc
+      });
+      pushLine({
+        id_movimiento: `RCE-${rec.id}-C`,
+        fecha_contable: recDate,
+        tipo_doc: "RECAUDO_CE",
+        tercero_nombre: party,
+        tercero_id: partyId,
+        cuenta_puc: "1305",
+        naturaleza_reporte: "BALANCE",
+        centro_costo: "ONLINE",
+        cuenta_tesoreria: "CARTERA_CONTRA_ENTREGA",
+        debito: 0,
+        credito: val,
+        estado_soporte: rec.referencia ? "COMPROBANTE" : "PENDIENTE",
+        id_referencia: saleDoc
+      });
+    }
+    for (const rec of creditCollections || []) {
+      const recDate = toColombiaDate(rec.creado_en);
+      const val = Number(rec.monto) || 0;
+      const saleInfo = rec.pos_ventas || saleById.get(rec.venta_id);
+      const saleDoc = saleInfo?.numero || `V-${rec.venta_id}`;
+      const party = saleInfo?.cliente_nombre || "Clientes varios";
+      const partyId = saleInfo?.cliente_documento || "";
+      const costCenter = saleInfo?.tipo_entrega && saleInfo.tipo_entrega !== "recoge_cliente" ? "ONLINE" : "TIENDA";
+      pushLine({
+        id_movimiento: `RCR-${rec.id}-D`,
+        fecha_contable: recDate,
+        tipo_doc: "ABONO_CREDITO",
+        tercero_nombre: party,
+        tercero_id: partyId,
+        cuenta_puc: treasuryPuc(rec.medio),
+        naturaleza_reporte: "BALANCE",
+        centro_costo: costCenter,
+        cuenta_tesoreria: treasuryAccount(rec.medio, rec.banco),
+        debito: val,
+        credito: 0,
+        estado_soporte: rec.referencia ? "COMPROBANTE" : "PENDIENTE",
+        id_referencia: saleDoc
+      });
+      pushLine({
+        id_movimiento: `RCR-${rec.id}-C`,
+        fecha_contable: recDate,
+        tipo_doc: "ABONO_CREDITO",
+        tercero_nombre: party,
+        tercero_id: partyId,
+        cuenta_puc: "1305",
+        naturaleza_reporte: "BALANCE",
+        centro_costo: costCenter,
+        cuenta_tesoreria: "CARTERA_CREDITO",
+        debito: 0,
+        credito: val,
+        estado_soporte: rec.referencia ? "COMPROBANTE" : "PENDIENTE",
+        id_referencia: saleDoc
+      });
+    }
+
+    // 2. DEVOLUCIONES (referenciando factura original en id_referencia sin borrar la venta)
+    for (const ret of returns) {
+      const sale = saleById.get(ret.venta_id);
+      const saleDoc = sale?.numero || `V-${ret.venta_id}`;
+      const retDate = toColombiaDate(ret.creada_en);
+      const party = sale?.cliente_nombre || "Clientes varios";
+      const partyId = sale?.cliente_documento || "";
+      const val = Number(ret.valor) || 0;
+      if (val > 0) {
+        pushLine({
+          id_movimiento: `DEV-${ret.id}-D`,
+          fecha_contable: retDate,
+          tipo_doc: "DEVOLUCION",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "4175",
+          naturaleza_reporte: "INGRESO",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: "NO_APLICA",
+          debito: val,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+        pushLine({
+          id_movimiento: `DEV-${ret.id}-C`,
+          fecha_contable: retDate,
+          tipo_doc: "DEVOLUCION",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "2805",
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: "ANTICIPO_CLIENTES",
+          debito: 0,
+          credito: val,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+      const restoredCost = (ret.pos_devolucion_items || []).reduce((sum, line) => {
+        if (!line.reintegrar_inventario) return sum;
+        const origItem = saleItemById.get(line.venta_item_id);
+        return sum + ((Number(line.cantidad) || 0) * (Number(origItem?.costo_unitario) || 0));
+      }, 0);
+      if (restoredCost > 0) {
+        pushLine({
+          id_movimiento: `DEV-${ret.id}-INV-D`,
+          fecha_contable: retDate,
+          tipo_doc: "DEVOLUCION",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "1435",
+          naturaleza_reporte: "INVENTARIO",
+          centro_costo: "BODEGA",
+          cuenta_tesoreria: "NO_APLICA",
+          debito: restoredCost,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+        pushLine({
+          id_movimiento: `DEV-${ret.id}-CMV-C`,
+          fecha_contable: retDate,
+          tipo_doc: "DEVOLUCION",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "6135",
+          naturaleza_reporte: "CMV",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: "NO_APLICA",
+          debito: 0,
+          credito: restoredCost,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: saleDoc
+        });
+      }
+    }
+
+    // 3. ANTICIPOS DE CLIENTES Y SUS ANULACIONES (saldo a favor 2805)
+    for (const acc of accounts) {
+      if (acc.tipo !== "abono" && acc.tipo !== "anulacion_abono") continue;
+      const customer = customers.get(acc.cliente_id);
+      const party = customer?.nombre || `Cliente ${acc.cliente_id}`;
+      const partyId = customer?.documento || "";
+      const accDate = toColombiaDate(acc.creado_en);
+      const val = Number(acc.monto) || 0;
+      const isCancel = acc.tipo === "anulacion_abono";
+      const refId = isCancel
+        ? (acc.movimiento_reversado_id ? `ABONO-${acc.movimiento_reversado_id}` : `ABONO-${acc.id}`)
+        : (acc.venta_id ? (saleById.get(acc.venta_id)?.numero || `V-${acc.venta_id}`) : `ABONO-${acc.id}`);
+      const support = acc.referencia_pago ? "COMPROBANTE" : (acc.medio === "efectivo" ? "COMPROBANTE" : "PENDIENTE");
+
+      if (!isCancel) {
+        pushLine({
+          id_movimiento: `ABN-${acc.id}-D`,
+          fecha_contable: accDate,
+          tipo_doc: "ANTICIPO_CLIENTE",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: treasuryPuc(acc.medio),
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: treasuryAccount(acc.medio, acc.banco),
+          debito: val,
+          credito: 0,
+          estado_soporte: support,
+          id_referencia: refId
+        });
+        pushLine({
+          id_movimiento: `ABN-${acc.id}-C`,
+          fecha_contable: accDate,
+          tipo_doc: "ANTICIPO_CLIENTE",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "2805",
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: "ANTICIPO_CLIENTES",
+          debito: 0,
+          credito: val,
+          estado_soporte: support,
+          id_referencia: refId
+        });
+      } else {
+        pushLine({
+          id_movimiento: `AABN-${acc.id}-D`,
+          fecha_contable: accDate,
+          tipo_doc: "ANULACION_ANTICIPO",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: "2805",
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: "ANTICIPO_CLIENTES",
+          debito: val,
+          credito: 0,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: refId
+        });
+        pushLine({
+          id_movimiento: `AABN-${acc.id}-C`,
+          fecha_contable: accDate,
+          tipo_doc: "ANULACION_ANTICIPO",
+          tercero_nombre: party,
+          tercero_id: partyId,
+          cuenta_puc: treasuryPuc(acc.medio),
+          naturaleza_reporte: "BALANCE",
+          centro_costo: "TIENDA",
+          cuenta_tesoreria: treasuryAccount(acc.medio, acc.banco),
+          debito: 0,
+          credito: val,
+          estado_soporte: "COMPROBANTE",
+          id_referencia: refId
+        });
+      }
+    }
+
+    // 4. GASTOS Y COMPRAS DE INVENTARIO (pos_gastos) — Partida doble completa
+    for (const rawExp of expenses) {
+      const exp = { ...rawExp, ...inferExpenseAccounting(rawExp) };
+      const val = Number(exp.monto) || 0;
+      const tipoDoc = exp.naturaleza_reporte === "INVENTARIO"
+        ? "COMPRA_INVENTARIO"
+        : exp.naturaleza_reporte === "NOMINA"
+          ? "NOMINA"
+          : exp.naturaleza_reporte === "BALANCE"
+            ? "MOV_BALANCE"
+            : "GASTO";
+      const treasury = treasuryAccount(exp.medio, exp.banco);
+      const refId = exp.id_referencia || exp.numero_soporte || `GASTO-${exp.id}`;
+
+      pushLine({
+        id_movimiento: `GTO-${exp.id}-D`,
+        fecha_contable: exp.fecha_contable,
+        tipo_doc: tipoDoc,
+        tercero_nombre: exp.tercero || exp.concepto || "Proveedor sin registrar",
+        tercero_id: exp.documento_tercero || "",
+        cuenta_puc: exp.cuenta_puc,
+        naturaleza_reporte: exp.naturaleza_reporte,
+        centro_costo: exp.centro_costo,
+        cuenta_tesoreria: treasury,
+        debito: val,
+        credito: 0,
+        estado_soporte: exp.estado_soporte,
+        id_referencia: refId
+      });
+      pushLine({
+        id_movimiento: `GTO-${exp.id}-C`,
+        fecha_contable: exp.fecha_contable,
+        tipo_doc: tipoDoc,
+        tercero_nombre: exp.tercero || exp.concepto || "Proveedor sin registrar",
+        tercero_id: exp.documento_tercero || "",
+        cuenta_puc: treasuryPuc(exp.medio),
+        naturaleza_reporte: "BALANCE",
+        centro_costo: exp.centro_costo,
+        cuenta_tesoreria: treasury,
+        debito: 0,
+        credito: val,
+        estado_soporte: exp.estado_soporte,
+        id_referencia: refId
+      });
+    }
+
+    // 5. MOVIMIENTOS MANUALES DE CAJA (sin duplicar ventas, gastos ni abonos ya contabilizados)
+    for (const mov of cash) {
+      if (mov.venta_id || mov.gasto_id || !["ingreso", "retiro"].includes(mov.tipo)) continue;
+      const movDate = toColombiaDate(mov.creado_en);
+      const val = Number(mov.monto) || 0;
+      const isIn = mov.tipo === "ingreso";
+      const refId = `CAJA-${mov.caja_id}-${mov.id}`;
+      pushLine({
+        id_movimiento: `CAJ-${mov.id}-D`,
+        fecha_contable: movDate,
+        tipo_doc: isIn ? "INGRESO_CAJA" : "RETIRO_CAJA",
+        tercero_nombre: mov.nota || "Movimiento manual de caja",
+        tercero_id: "",
+        cuenta_puc: isIn ? "1105" : "1110",
+        naturaleza_reporte: "BALANCE",
+        centro_costo: "TIENDA",
+        cuenta_tesoreria: "CAJA_GENERAL",
+        debito: val,
+        credito: 0,
+        estado_soporte: "COMPROBANTE",
+        id_referencia: refId
+      });
+      pushLine({
+        id_movimiento: `CAJ-${mov.id}-C`,
+        fecha_contable: movDate,
+        tipo_doc: isIn ? "INGRESO_CAJA" : "RETIRO_CAJA",
+        tercero_nombre: mov.nota || "Movimiento manual de caja",
+        tercero_id: "",
+        cuenta_puc: isIn ? "1110" : "1105",
+        naturaleza_reporte: "BALANCE",
+        centro_costo: "TIENDA",
+        cuenta_tesoreria: "CAJA_GENERAL",
+        debito: 0,
+        credito: val,
+        estado_soporte: "COMPROBANTE",
+        id_referencia: refId
+      });
+    }
+
+    const safe = value => {
+      let s = String(value ?? "");
+      if (/^[\s]*[=+@-]/.test(s)) s = "'" + s;
+      return `"${s.replaceAll('"', '""')}"`;
+    };
+    const csv = "\uFEFF" + rows.map(row => row.map(safe).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `contabilidad-partida-doble-${from}-${to}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    button.disabled = false;
+    const diff = Math.round((totalDebito - totalCredito) * 100) / 100;
+    status(`CSV contable descargado (${rows.length - 1} líneas en partida doble · Débito ${money(totalDebito)} / Crédito ${money(totalCredito)}${diff !== 0 ? ` · Diferencia ${money(diff)}` : " · Cuadrado"}).`);
+  }
   function exportReport(){const report=state.report;if(!report)return;const rows=[["Sección","Referencia o dato","Descripción","Unidades","Venta bruta","Devoluciones","Venta neta","Costo","Utilidad bruta","Margen"]];for(const key of ["ventas","anuladas","venta_bruta","devoluciones","venta_neta","unidades_net","costo_mercancia","utilidad_bruta","margen_porcentaje","ticket_promedio"]){rows.push(["Resumen",key,report[key]??""]);}for(const item of report.referencias||[])rows.push(["Referencias",item.referencia,item.nombre,item.unidades_net,item.venta_bruta,item.devoluciones,item.venta_neta,item.costo,item.utilidad_bruta,Number(item.venta_neta)>0?Number(item.utilidad_bruta)/Number(item.venta_neta):0]);for(const item of report.sin_ventas||[])rows.push(["Sin ventas",item.referencia,item.nombre,item.existencia]);for(const item of report.medios_pago||[])rows.push(["Medios de pago",item.medio,"",item.transacciones,"","",item.total]);for(const item of report.clientes||[])rows.push(["Clientes",item.documento,item.cliente,item.ventas,"","",item.total]);for(const item of report.por_dia||[])rows.push(["Por día",item.fecha,"",item.unidades,"","",item.venta_neta]);const csv="\uFEFF"+rows.map(row=>row.map(value=>`"${String(value??"").replaceAll('"','""')}"`).join(";")).join("\r\n");const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=`reporte-pos-${report.desde}-${report.hasta}.csv`;link.click();URL.revokeObjectURL(url);}  function setReportDefaultDates(){const today=new Date(),first=new Date(today.getFullYear(),today.getMonth(),1),iso=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;$("report-from").value=iso(first);$("report-to").value=iso(today);}
   async function loadHistory(){status("Cargando ventas recientes…");const result=await db.from("pos_ventas").select("id,numero,estado,cliente_nombre,cliente_documento,cliente_telefono,cliente_ciudad,barrio,direccion,tipo_entrega,transportadora,numero_guia,nivel_precio,total,envio_cobrado,envio_medio,envio_banco,envio_referencia,creada_en,anulada_en,motivo_anulacion,nota_anulacion,inventario_reintegrado,efectivo_reembolsado,pos_venta_items(*),pos_pagos(*),pos_recaudos_contra_entrega(*),pos_recaudos_credito(*)").order("creada_en",{ascending:false}).limit(1000);if(result.error){status(`No se pudo consultar el historial: ${result.error.message}. Ejecuta la migración de crédito/domicilio en Supabase.`,true);return;}state.sales=result.data||[];const changes=await db.from('pos_cambios').select('id,venta_origen_id,venta_nueva_id,valor_devuelto,valor_nuevo,diferencia,nota,creado_en').order('creado_en',{ascending:false}).limit(1000);state.exchanges=changes.error?[]:(changes.data||[]);renderHistory();await runReport();}
   async function reprintSale(sale){
@@ -849,6 +1823,13 @@
   $("expense-form").addEventListener("submit",saveExpense);
   $('cancel-expense-edit').addEventListener('click',resetExpenseEditor);
   $("expense-method").addEventListener("change",toggleExpensePaymentFields);
+  $("expense-category").addEventListener("change",()=>applyExpenseCategoryDefaults({force:state.editingExpenseId===null}));
+  $("expense-nature").addEventListener("change",()=>{$("expense-nature").dataset.userEdited="true";applyExpenseNatureDefaults();});
+  $("expense-puc").addEventListener("input",()=>{$("expense-puc").dataset.userEdited="true";});
+  $("expense-cost-center").addEventListener("change",()=>{$("expense-cost-center").dataset.userEdited="true";});
+  $("expense-support-status").addEventListener("change",updateExpenseSupportWarning);
+  $("expense-amount").addEventListener("input",updateExpenseSupportWarning);
+  $("expense-third-party-document").addEventListener("input",updateExpenseSupportWarning);
   $("refresh-cash").addEventListener("click",refreshCash);
   $("cash-open-form").addEventListener("submit",openCash);
   $("cash-movement-form").addEventListener("submit",saveCashMovement);
